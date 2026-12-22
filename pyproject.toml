@@ -67,7 +67,6 @@ omit = [
     "rc_spyc/_cases_gen.py",
     "rc_spyc/_prepare.py",
     "rc_spyc/gdb/__init__.py",
-    "rc_spyc/gdb/breakpoints.py",
     "rc_spyc/gdb/commands.py",
     "rc_spyc/gdb/frames.py",
     "rc_spyc/gdb/stepping.py",

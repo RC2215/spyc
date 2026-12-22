@@ -39,7 +39,7 @@ line length 120, mypy strict. The rest is convention:
 - Errors derive from one base, `SpycException(Exception)`, in `exceptions.py`.
   The launcher turns a `SpycException` into a short message and a non-zero exit at the boundary.
   Inside gdb commands raise `gdb.GdbError`. Messages are short, sentence case, no trailing period,
-  and name the value: `f'{version=} is not a supported CPython version'`, `f'A breakpoint at {location!r} already exists'`.
+  and name the value: `f'{version=} is not a supported CPython version'`, `f'No such file: {script}'`.
 - `assert` only for internal invariants, never for user input.
 - Prefer early returns and the walrus operator where it reads well:
   `if (frame := self._current_frame()) is None:`.
@@ -110,7 +110,7 @@ def load_cases(python: Path, source_dir: Path, cache_dir: Path | None = None) ->
 - Tests are not type annotated and are not checked by mypy.
 - Short, concrete names for values and helpers in tests.
 - Unit tests must not need gdb or network. Integration tests that run a real script under gdb
-  are marked `@pytest.mark.gdb` and assert where `cdive` lands and what the mixed stack shows.
+  are marked `@pytest.mark.gdb` and assert where `cdive` lands and what the call stack shows.
 
 ## Tooling and CI
 

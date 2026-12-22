@@ -22,7 +22,7 @@ For each item, search the docs for every mention (`grep -rn` on the name, the ol
 
 | Document | Check |
 |---|---|
-| `docs/design.md` | Goals, Zoom levels, Screen, Architecture, Components, Scope for v1 / v1.1, Testing, Release, Decisions |
+| `docs/design.md` | Goals, Zoom levels, Screen, Architecture, Components, Scope for v1, Testing, Release, Decisions |
 | `docs/architecture.md` | The diagram, the flow of one command and the boundaries: every module, arrow and import rule matches the code |
 | `docs/decisions/*.md` | The record of any decision the change touches: its consequences still hold. Never change the decision itself |
 | `docs/specs/*.md` | The spec of the touched part: its Interface (names, signatures, return types), its Errors table, its Examples, and any measured numbers |
@@ -36,7 +36,7 @@ For each item, search the docs for every mention (`grep -rn` on the name, the ol
 Also check:
 - Every relative link and `#anchor` in the touched docs still resolves.
 - Names in prose match the code exactly (command names, aliases, module paths, option names).
-- Nothing listed as v1.1 or Out of scope was built, and nothing built is still listed as v1.1.
+- Nothing listed as Later or Out in the design's scope was built, and nothing built is still listed there.
 
 ## 3. Decide, do not guess
 

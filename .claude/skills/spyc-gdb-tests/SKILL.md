@@ -29,10 +29,8 @@ CPython on the host as a workaround: the tests must pass in the image users buil
 
 Tracing and hardware watchpoints depend on the machine, not on the code. A cloud VM or container host often hides
 the CPU's debug registers, and then every tracker test fails for a reason no code change can fix. So check both
-before the tests, with checks 8 and 9 of the `spyc check` table in `docs/specs/packaging.md`.
-
-`spyc check` itself comes in v1.1 (`claude/spyc-check` in the roadmap). Until it exists, run the two checks by hand
-in the image:
+before the tests, by hand in the image, with the two checks of the CI section in `docs/specs/packaging.md`: tracing,
+then hardware watchpoints.
 
 ```bash
 docker run --rm --cap-add=SYS_PTRACE --entrypoint gdb spyc-dev -q -nx -batch \
@@ -43,7 +41,7 @@ docker run --rm --cap-add=SYS_PTRACE --entrypoint gdb spyc-dev -q -nx -batch \
 ```
 
 The first must end with the process exiting normally; the second must stop on the hardware watchpoint with its old
-and new value. Once `spyc check` exists, run `docker run --rm --cap-add=SYS_PTRACE spyc-dev check` instead.
+and new value.
 If either check fails, stop, report it with gdb's output, and do not change code to make the tests pass.
 
 ## 3. Run the tests
@@ -75,9 +73,9 @@ Integration tests fail in ways that look alike. Find which one it is before chan
 
 | Symptom | Likely cause |
 |---|---|
-| gdb cannot start the process, `ptrace: Operation not permitted` | `--cap-add=SYS_PTRACE` missing, or the host forbids tracing (check 8) |
+| gdb cannot start the process, `ptrace: Operation not permitted` | `--cap-add=SYS_PTRACE` missing, or the host forbids tracing (first check) |
 | `Permission denied` writing `.pytest_cache` or a file under `/work` | The container's uid 1000 does not own the mount: see step 3 |
-| A watchpoint never fires, or `Could not insert hardware watchpoint` | No debug registers on this machine (check 9), or more than four watched locations at once |
+| A watchpoint never fires, or `Could not insert hardware watchpoint` | No debug registers on this machine (second check), or more than four watched locations at once |
 | `No symbol "X" in current context` | The wrong frame is selected, or the name is an inline function or macro, not a symbol, at `-O0 -g3` |
 | An instruction shows its specialized name where the test expects the generic one, or the reverse | Specialization: the spec's example states which form runs on which pass (spike S0) |
 | The test passes locally but the image runs old code | The image was not rebuilt after the change |
@@ -89,5 +87,5 @@ CPython rather than about SPyC, use the spyc-cpython-check skill to settle it in
 
 ## 5. Report
 
-Say exactly what ran: how many gdb tests passed, failed and did not run, and the result of checks 8 and 9.
+Say exactly what ran: how many gdb tests passed, failed and did not run, and the result of the two checks.
 A skipped, deselected or unrun gdb test is not a pass. Name every test that failed, with its first error line.
