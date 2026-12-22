@@ -147,6 +147,11 @@ The prompt is gdb's own, set to `(spyc) `.
 - The width is that of SPyC's tmux pane (`shutil.get_terminal_size()`); `--commands` uses 100. Every line is cut to the
   width, ending in `…`; an explanation is wrapped to two lines first.
 - Panes stack in the order of the table above, with one blank line between them.
+- The height is that of SPyC's tmux pane, counting the blank line and the prompt under the screen. When a screen is
+  taller, the C window shrinks first, one line at a time, from 15 lines to 5, then the Bytecode window from 12 rows to
+  5. Both stay around the current line, and no pane is dropped. If the screen still does not fit, it is replaced by
+  `This screen needs N rows and the pane has M: make the terminal taller`, where `N` is the height with the smallest
+  windows, and the session goes on. `--commands` has no pane and always draws full windows.
 - Each step clears the screen (`\x1b[H\x1b[2J`) on a terminal. `--commands` never clears.
 
 ## Colors
@@ -177,6 +182,7 @@ class Renderer:
 
     :param explanations: The explanation data.
     :param width: Columns to draw in.
+    :param height: Rows to draw in, or ``None`` for full windows.
     :param color: Draw with ANSI colors.
     """
 
@@ -219,6 +225,15 @@ Example: no explanation
 Example: dim lines
   Given: the C pane on _BINARY_OP_ADD_INT
   Then the lines with assert( and STAT_INC( are dim, and the line with _PyCompactLong_Add is not
+```
+
+```
+Example: a short pane
+  Given: the state after cdive into print(), which needs more than 34 rows with full windows
+  When: render at height 34
+  Then the screen has 34 rows with the prompt, 9 of them C lines around the current one, and every pane is there
+  When: render at height 24
+  Then the screen is "This screen needs 30 rows and the pane has 24: make the terminal taller"
 ```
 
 ```
