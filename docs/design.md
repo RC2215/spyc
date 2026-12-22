@@ -68,6 +68,7 @@ A session starts at the first line of the code. The user steps from there and zo
 | `pynext` | `po` | Python line | Run to the next line of the current function, stepping over calls |
 | `pyfinish` | `pf` | Python line | Run until the current function returns |
 | `opstep` | `on` | Bytecode instruction | Show the line's instructions, then run them one at a time |
+| `cstep` | `cn` | C line | Run to the next line of C, inside or below the current instruction |
 | `cdive` | `cdv` | C function | Run to the next C function the current instruction calls. Repeat to walk through them |
 | `pyreturn` | `cr` | C line | Finish the C functions and return to the instruction's own C code in the eval loop |
 
@@ -87,11 +88,11 @@ Each step clears SPyC's pane and redraws one screen. What it shows follows the l
 |---|---|---|
 | Python | The script around the current line | all |
 | Bytecode | The instructions of the current line, the current one marked, with its specialization and explanation | bytecode, C |
-| C | The C function `cdive` landed in, or after `pyreturn` the instruction's own C code from `Python/bytecodes.c` | C |
+| C | The C line that runs now: the instruction's own C code from `Python/bytecodes.c`, or the C function below it | C |
 | Value stack | The interpreter's value stack, labeled with the names of the instruction's stack effect | bytecode, C |
 | Call stack | The current C function and the Python frames | all |
 
-C code appears only after `cdive`: a reader who knows no C meets the bytecode first.
+C code appears only when the user asks for it, with `cstep` or `cdive`: a reader who knows no C meets the bytecode first.
 
 - **Layout:** Panes stack vertically.
 - **C pane:** The eval loop runs the generated `Python/generated_cases.c.h`. SPyC steps through it and shows the
@@ -199,9 +200,11 @@ Some virtual machines and emulators do not provide them: SPyC says so and exits.
 
 - `pynext` and `pyfinish` narrow the frame watchpoint to the current frame and its caller, so calls run without
   stops.
+- `cstep` moves one C line, inside the current instruction or below it. It steps by machine instructions, because gdb's
+  own `step` can run away in functions that start with a label (`_Py_dict_lookup`), and passes over the generated
+  scaffolding, the lines that compile to nothing and the inline helpers of the headers.
 - `cdive` lands on the C function a `CALL` calls, found from the callable on the value stack. For other instructions
-  it steps by machine instructions until a new C frame appears below the eval loop, and lands there. gdb's own `step`
-  can run away in functions that start with a label (`_Py_dict_lookup`).
+  it steps by machine instructions until a new C frame appears below the eval loop, and lands there.
   It steps over helpers that are plumbing, such as `check_periodics`. When the call is to a Python function of the script it
   lands on that function's first instruction instead; a Python function from elsewhere has no C function to show. It lands in the specializer (`_Py_Specialize_*`), because watching
   specialization is part of what SPyC teaches. The plumbing list lives in one place and is covered by integration tests.
@@ -260,20 +263,20 @@ Short English explanations, written ahead of time and shipped in `rc_spyc/gdb/ex
 ## Scope for v1
 
 v1 is a walking skeleton: the smallest SPyC that shows what pdb cannot, the bytecode and the C beneath a line, built
-end to end first and widened afterwards. The bytecode and C levels come first, by about the 28th session, so they
+end to end first and widened afterwards. The bytecode and C levels come first, by about the 33rd session, so they
 are tried on real scripts early. See [the roadmap](roadmap.md).
 
 **In v1 (release 0.1.0):**
 
 - Linux on x86_64, in the Docker image only. The latest stable CPython only: 3.15.3 today.
 - `spyc run` of a single file or of `-c CODE`, with arguments, and `--commands`.
-- `pystep`, `pynext`, `pyfinish`, `opstep`, `cdive` and `pyreturn`, with the screen described above.
+- `pystep`, `pynext`, `pyfinish`, `opstep`, `cstep`, `cdive` and `pyreturn`, with the screen described above.
 - The program in its own tmux pane, `input()` included.
 - The explanations of what the corpus reaches, with their checks. The coverage check is a report, not a gate.
 - The Dockerfile.
 
-**Later, not specified yet:** stepping one C line at a time (`cstep`), the full call stack with every C frame, a wide
-layout, and the explanations of every instruction.
+**Later, not specified yet:** the full call stack with every C frame, a wide layout, and the explanations of every
+instruction.
 
 **Out:**
 
@@ -296,7 +299,7 @@ layout, and the explanations of every instruction.
 - **Unit tests** cover the launcher, the renderer (with recorded states), the cases mapping (with a small metadata
   fixture of SPyC's own), and the explanations data. No gdb, no CPython source and no network.
 - **Integration tests** (`@pytest.mark.gdb`) run scripts from `tests/scripts/` under real gdb, inside the Docker image,
-  and assert the instruction sequence (including specialization), the value stack, where `cdive` lands,
+  and assert the instruction sequence (including specialization), the value stack, where `cstep` stops and `cdive` lands,
   and that each explanation's snippet reaches its symbol.
 - CI runs pre-commit and the unit tests, on Python 3.10 to 3.15, on every PR. A separate job builds the image, caches it, and runs the
   integration tests in it.

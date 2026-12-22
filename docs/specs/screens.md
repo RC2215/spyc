@@ -104,6 +104,27 @@ py  loop.py:3                    <module>
 (spyc)
 ```
 
+## cstep
+
+After `cn` from the screen above: the next line of the same function. Only the C and Call stack panes change.
+
+```
+C · Objects/longobject.c:3874 · _PyCompactLong_Add
+ 3870 _PyCompactLong_Add(PyLongObject *a, PyLongObject *b)
+ 3871 {
+ 3872     assert(_PyLong_BothAreCompact(a, b));
+ 3873     stwodigits v = medium_value(a) + medium_value(b);
+▶3874     return medium_from_stwodigits(v);
+ 3875 }
+
+Call stack (Python + C)
+c   longobject.c:3874            _PyCompactLong_Add
+py  loop.py:3                    <module>
+```
+
+The next `cn` enters `medium_from_stwodigits`. From the bytecode level, `cn` shows the instruction's own C code first, as
+in the `pyreturn` screen below.
+
 ## pyreturn
 
 After `cr` from `_PyCompactLong_Add`: the instruction's own C code, on the line after the call.
@@ -144,7 +165,7 @@ py  loop.py:3                    <module>
 ## Changes from the mock-ups
 
 - The call stack lists the current C function above the Python frames, as [frames.md](frames.md#call-stack) specifies.
-- The C pane appears only after `cdive`, and the program's output is in its own tmux pane.
+- The C pane appears only after `cstep` or `cdive`, and the program's output is in its own tmux pane.
 - `JUMP_BACKWARD` is `JUMP_BACKWARD_NO_JIT` in a build without the JIT, and its target shows the target's current
   name, `FOR_ITER_RANGE`.
 - Explanation texts above are placeholders; the real ones come from [explanations.md](explanations.md).

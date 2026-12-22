@@ -109,7 +109,7 @@ At most 12 rows, as a window around the current one.
 
 ### C
 
-Shown only at the `c` level. In the eval loop, after `pyreturn`, the title is `C · Python/bytecodes.c:LINE · ` and the instruction's micro-op chain, with repeats
+Shown only at the `c` level. In the eval loop, after `cstep` or `pyreturn`, the title is `C · Python/bytecodes.c:LINE · ` and the instruction's micro-op chain, with repeats
 folded: `_GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + _POP_TOP_INT ×2`, the current part in bold.
 The body is the current part's lines from `bytecodes.c`, the current line marked, at most 15 lines as a window.
 

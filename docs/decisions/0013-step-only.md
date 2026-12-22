@@ -9,7 +9,7 @@ A curious Python developer needs a small tool that is easy to start and does not
 ## Decision
 
 - A session runs a file or `-c CODE` and steps from its first line. There is no way to stop at a chosen place.
-- The bytecode comes first. The C pane appears only after `cdive`.
+- The bytecode comes first. The C pane appears only when the user asks for C, with `cstep` or `cdive`.
 - The program runs in a tmux pane of its own, beside SPyC's screen.
 
 ## Alternatives considered

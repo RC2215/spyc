@@ -61,7 +61,7 @@ It is not a general-purpose C debugger and not a replacement for a Python debugg
 - **Tests first.** A feature starts with tests from its spec's examples, run and failing; a bug starts with a test
   that reproduces it. Never change a test to make it pass: change the code, unless the spec is wrong.
   Pure logic that decodes memory (`_PyStackRef`) or lays out screens also gets property-based tests with Hypothesis.
-- **No `CHANGELOG.md` yet.** It is added with the first release (task 25 of the roadmap), in the
+- **No `CHANGELOG.md` yet.** It is added with the first release (task 26 of the roadmap), in the
   [Keep a Changelog](https://keepachangelog.com) format. Until then, do not create or update one.
 - **Definition of done:**
   - pre-commit and the unit tests pass, and the integration tests pass for any change to the gdb side.

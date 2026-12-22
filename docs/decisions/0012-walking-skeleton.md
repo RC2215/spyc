@@ -9,7 +9,8 @@ and the plan held about 109.
 
 ## Decision
 
-v1 ships the levels that pdb lacks first, in Docker only; `cstep` and full explanation coverage follow.
+v1 ships the levels that pdb lacks first, in Docker only. All four zoom levels are in it, `cstep` included: showing the
+C that Python runs is what SPyC is for. Full explanation coverage follows.
 
 ## Alternatives considered
 
@@ -17,5 +18,5 @@ v1 ships the levels that pdb lacks first, in Docker only; `cstep` and full expla
 
 ## Consequences
 
-Decisions 0004 and 0009 still hold: they are delivered across releases. See the
+Decision 0009 still holds: it is delivered across releases. See the
 [roadmap](../roadmap.md).

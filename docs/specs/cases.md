@@ -140,7 +140,7 @@ when it does run, the step shows the `FOR_ITER` that leads to it, as CPython its
 
 ### Compiled-out lines
 
-A line of `bytecodes.c` is **compiled out**, drawn dim, when it runs no code in the
+A line of `bytecodes.c` is **compiled out**, drawn dim and never a `cstep` stop, when it runs no code in the
 supported build. *(3.15)* There are three kinds:
 
 - **DSL lines:** the generator reads them and emits nothing, so no generated line maps to them. 189 lines of

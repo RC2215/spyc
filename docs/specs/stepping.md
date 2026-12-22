@@ -37,7 +37,7 @@ The state carries the level of the last command. The level chooses the panes
 |---|---|---|
 | `python` | `pystep`, `pynext`, `pyfinish`, the start | At an instruction start that begins a line, or for `pyfinish` the caller's next instruction |
 | `bytecode` | `opstep` | At an instruction start |
-| `c` | `cdive`, `pyreturn` | At a C line in the eval loop or in a C function below it |
+| `c` | `cstep`, `cdive`, `pyreturn` | At a C line in the eval loop or in a C function below it |
 
 ### Commands
 
@@ -47,6 +47,7 @@ The state carries the level of the last command. The level chooses the panes
 | `pynext` | `po` | none |
 | `pyfinish` | `pf` | none |
 | `opstep` | `on` | none |
+| `cstep` | `cn` | none |
 | `cdive` | `cdv` | none |
 | `pyreturn` | `cr` | none |
 
@@ -123,20 +124,64 @@ From the `c` level, it runs the rest of the current instruction, and the C funct
 
 ## Running freely from the c level
 
-Every command that lets the process run (`opstep`, `pystep`, `pynext` and `pyfinish` from the `c` level, the `CALL` path of `cdive`, the `finish` of `pyreturn`) first calls `Tracker.resume()`, so both watchpoints
-are set while it runs: the next script instruction, in any frame, stops it. Only the `stepi` loop of
-`cdive` runs with the tracker suspended, and it checks for a new instruction itself after every machine instruction.
+Every command that lets the process run (`opstep`, `pystep`, `pynext` and `pyfinish` from the `c` level, the `CALL`
+path of `cdive`, the `finish` of `pyreturn`) first calls `Tracker.resume()`, so both watchpoints are set while it runs:
+the next script instruction, in any frame, stops it. Only the `stepi` loops of `cstep` and `cdive` run with the tracker
+suspended, and they check for a new instruction themselves after every machine instruction (see [cstep](#cstep)).
+
+## C line steps
+
+`cstep` and `cdive` move by machine instructions (`stepi`), never with gdb's `step`.
+
+*(gdb 15.1, gcc -O0)* gdb's `step` into a function skips its prologue by analysis and puts a temporary breakpoint
+after it. For a function whose body starts with a label that a later `goto` returns to, such as `_Py_dict_lookup`
+(`start:` at `dictobject.c:1335`), gcc places a never-run `nop` (line 1361) right after the prologue, gdb puts the
+breakpoint there, and the process runs to its end. Found in S6 on `STORE_NAME`; `stepi` has no such analysis.
+
+One **C line step**:
+
+1. Remember the newest C frame and its line.
+2. `stepi` until one of these:
+   - The interpreter's current frame changed, or the next instruction started: the step ends (see [cstep](#cstep)).
+   - The same C frame is at the start of a line-table entry for another line: the step ends there.
+   - A new C frame was entered. If it has no line information (libc) or its file is under `Include/`, `finish` it and
+     go on. Otherwise `stepi` past its entry line (the opening brace) and end there.
+   - The C frame returned to its caller in the middle of a line: go on until a new line starts in the caller.
+     If the caller is a header frame, `finish` it.
+
+Measured in S6: about 0.4 ms per machine instruction. All of `BINARY_OP_ADD_INT` is 28 C line steps in 0.09 s;
+all of `STORE_NAME`, through the dict lookup, is 125 steps in 0.33 s.
+
+## cstep
+
+Runs to the next C line of the current instruction, or of a C function below it. It works from every level: from the
+`python` and `bytecode` levels it stops at the first C line of the current instruction's own code, in the eval loop,
+so the C of an instruction that calls no C function is seen too. After `cdive` it goes on line by line inside the
+function, and after `pyreturn` in the eval loop.
+
+1. `Tracker.suspend()`. Record `F`, `tstate->current_frame`, and `E`, the eval loop C frame that runs it.
+2. Take one C line step.
+3. Look at where it stopped:
+   - `tstate->current_frame` is not `F`: the instruction called or returned into Python code. `Tracker.resume()`
+     and `next_instruction()`; the step ends at the `bytecode` level wherever the script runs next.
+   - A `stepi` arrived, in `E`, on a prologue line ([cases.md](cases.md#prologue-lines)) from another line: the
+     next instruction has started, at the same place an `opstep` stops (verified in S6). `resume()`; the step ends
+     at the `bytecode` level. The test is the prologue line, not a change of `instr_ptr`: in `while True: pass` the
+     next instruction is the same one, so `instr_ptr` never changes, and `YIELD_VALUE` and `RETURN_GENERATOR`
+     change it mid-instruction.
+   - The stop is in `generated_cases.c.h` on a line with no source line in the metadata (scaffolding), or on one
+     whose source line is compiled out ([cases.md](cases.md#compiled-out-lines)): go back to 2.
+   - Otherwise the step ends at the `c` level.
+4. If the step ends at the `c` level, the watchpoints stay suspended. The next command that lets the process run
+   resumes them.
+
+Header helpers (`PyStackRef_AsPyObjectBorrow`, `Py_INCREF`) are stepped over because they are one-line casts and
+reference counts; `cdive` still finds a real function they call, such as a deallocator.
 
 ## cdive
 
 Runs to the next C function the current instruction calls, in the order the C code calls them. Repeating it walks
 through them one by one, depth first.
-
-`cdive` moves by machine instructions (`stepi`), never with gdb's `step`. *(gdb 15.1, gcc -O0)* gdb's `step` into a
-function skips its prologue by analysis and puts a temporary breakpoint after it. For a function whose body starts with
-a label that a later `goto` returns to, such as `_Py_dict_lookup` (`start:` at `dictobject.c:1335`), gcc places a
-never-run `nop` (line 1361) right after the prologue, gdb puts the breakpoint there, and the process runs to its end.
-Found in S6 on `STORE_NAME`; `stepi` has no such analysis. Measured in S6: about 0.4 ms per machine instruction.
 
 ### CALL instructions
 
@@ -175,16 +220,11 @@ on `object_new` (`object` has no `tp_vectorcall`).
 
 ### Other instructions
 
-1. `Tracker.suspend()`. Record `I`, the current instruction, `F`, `tstate->current_frame`, `E`, the eval loop C frame
-   that runs it, and the gdb frame depth.
+1. `Tracker.suspend()`. Record `I`, the current instruction, `F`, `E` and the gdb frame depth.
 2. `stepi` until one of these:
    - A new C frame appears that is not plumbing (below): `stepi` past its entry line and land there, at the `c` level.
-   - `tstate->current_frame` is not `F`, or the next instruction starts: the instruction ended without a C call to
-     show. Resume the tracker, stop at the next instruction, and say `f'{opname} calls no C function'`. The next
-     instruction has started when a `stepi` arrives, in `E`, on a prologue line ([cases.md](cases.md#prologue-lines))
-     from another line, the same place where an `opstep` stops (verified in S6). The test is the prologue line, not a
-     change of `instr_ptr`: in `while True: pass` the next instruction is the same one, so `instr_ptr` never changes,
-     and `YIELD_VALUE` and `RETURN_GENERATOR` change it mid-instruction.
+   - The current frame changes or the next instruction starts, as in `cstep`: the instruction ended without a C call to
+     show. Resume the tracker, stop at the next instruction, and say `f'{opname} calls no C function'`.
    - 20,000 machine instructions pass (about 8 s): stop where the process is and say
      `'Stopped after 20000 instructions without a call'`.
 3. A frame is **plumbing**, and stepping goes on through it, when:
@@ -235,6 +275,7 @@ class Session:
     def pynext(self) -> DebuggerState: ...
     def pyfinish(self) -> DebuggerState: ...
     def opstep(self) -> DebuggerState: ...
+    def cstep(self) -> DebuggerState: ...
     def cdive(self) -> DebuggerState: ...
     def pyreturn(self) -> DebuggerState: ...
     def resync(self) -> DebuggerState: ...
@@ -326,6 +367,44 @@ Example: cdive with no C call
   Given: at LOAD_SMALL_INT
   When: cdive
   Then the state is at the next instruction and the message is "LOAD_SMALL_INT calls no C function"
+```
+
+```
+Example: cstep from the bytecode level
+  Given: tests/scripts/loop.py, at LOAD_SMALL_INT on line 1, at the bytecode level
+  When: cstep
+  Then the newest frame is _PyEval_EvalFrameDefault, on a mapped line of LOAD_SMALL_INT in bytecodes.c, at the c level
+```
+
+```
+Example: cstep inside a dived function
+  Given: tests/scripts/loop.py, at BINARY_OP_ADD_INT, after cdive to longobject.c:3873
+  When: cstep
+  Then the stop is longobject.c:3874 in _PyCompactLong_Add, at the c level
+  When: cstep
+  Then the newest frame is medium_from_stwodigits
+```
+
+```
+Example: cstep to the end of an instruction
+  Given: tests/scripts/loop.py, third iteration, at STORE_NAME total
+  When: cstep until the level is bytecode
+  Then every c-level stop is on a mapped line of STORE_NAME or inside a C function below it, never on an assert
+  And the last stop is at JUMP_BACKWARD_NO_JIT, on its prologue line, exactly where opstep would stop
+```
+
+```
+Example: a function gdb's step runs away in
+  Given: tests/scripts/loop.py, at STORE_NAME total
+  When: cstep until the level is bytecode
+  Then one of the c-level stops is _Py_dict_lookup at dictobject.c:1336, and the process is still running
+```
+
+```
+Example: next instruction on the same address
+  Given: 1 n = 0 / 2 while True: pass, at JUMP_BACKWARD on line 2
+  When: cstep until the level is bytecode
+  Then the stop is JUMP_BACKWARD again, at its prologue line
 ```
 
 ```

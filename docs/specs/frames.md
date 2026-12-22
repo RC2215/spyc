@@ -150,7 +150,7 @@ classes, which would crowd the line.
 Newest first: the current C function, then the Python frames.
 
 - **The C entry** is gdb's newest C frame whose source is not under `Include/` (inline helpers). In the eval loop it is
-  `_PyEval_EvalFrameDefault` with its line in `generated_cases.c.h`; after `cdive`, the function it landed in. The C
+  `_PyEval_EvalFrameDefault` with its line in `generated_cases.c.h`; below it, the function `cdive` or `cstep` is in. The C
   frames below it are not listed.
 - **The Python entries** come from the `tstate->current_frame` chain, following `previous` and passing over entry frames
   (`owner == FRAME_OWNED_BY_INTERPRETER`), never from an eval loop's `frame` local, which is stale right after a frame

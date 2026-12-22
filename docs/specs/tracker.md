@@ -184,7 +184,8 @@ class ProgramExited(SpycException):
   the process ends. `Scope` is `Literal['any', 'here', 'out']`: `'here'` stops only in the watched frame `F` or in
   `P`, the newest script frame older than it, for `pynext`; `'out'` stops only in `P`, for `pyfinish`. Both narrow
   the frame watchpoint's condition to those addresses, so deeper frames run without stops.
-- `suspend()` and `resume()` remove and restore the watchpoints, for `cdive`, which moves the process by other means.
+- `suspend()` and `resume()` remove and restore the watchpoints, for `cstep` and `cdive`, which move the
+  process by other means.
 - `resync()` rebuilds the watchpoints from the process as it is: it walks `tstate->current_frame` back to the newest
   script frame. It is used after a C-level command or a gdb command, and after Ctrl-C. It returns `None` when no
   script frame is on the stack; the session then runs `next_instruction()` to the next script instruction.

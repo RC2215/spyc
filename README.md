@@ -82,19 +82,20 @@ Zoom in and out with these commands. An empty line repeats the last one.
 | `pynext` | `po` | Run to the next line of the current function, stepping over calls |
 | `pyfinish` | `pf` | Run until the current function returns |
 | `opstep` | `on` | Show the instructions of the line, then run them one at a time |
+| `cstep` | `cn` | Run to the next line of C, inside or below the current instruction |
 | `cdive` | `cdv` | Run to the next C function the current instruction calls. Repeat to walk through them |
 | `pyreturn` | `cr` | Finish the C functions and return to the instruction's own C code |
 
 When the script ends, the screen shows its exit status. Type `quit` or press Ctrl-D to leave.
 
-Each level shows its own panes. C code appears only after `cdive`:
+Each level shows its own panes. C code appears only when you ask for it, with `cstep` or `cdive`:
 
 | Pane | What it shows | When |
 |---|---|---|
 | Python | The script around the current line, and the local variables | Always |
 | Bytecode | The instructions of the current line, the current one marked, with its specialization | From `opstep` |
 | Value stack | The interpreter's value stack, each value named as the instruction names it | From `opstep` |
-| C | The C function `cdive` landed in, or the instruction's own C code after `pyreturn` | After `cdive` |
+| C | The C line that runs now, in the instruction's own code or in a C function below it | After `cstep` or `cdive` |
 | Call stack | The current C function and the Python frames | Always |
 
 ## Troubleshooting

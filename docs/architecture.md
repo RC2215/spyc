@@ -18,7 +18,7 @@ flowchart TB
     subgraph gdbproc["gdb's embedded Python: rc_spyc.gdb"]
         init["__init__.py<br/>main()"]
         commands["commands.py<br/>gdb commands, the only printer"]
-        stepping["stepping.py<br/>Session: pystep, opstep, cdive, ..."]
+        stepping["stepping.py<br/>Session: pystep, opstep, cstep, cdive, ..."]
         tracker["tracker.py<br/>watchpoints, Stop"]
         frames["frames.py<br/>location, value stack, call stack"]
         cases["cases.py<br/>names, stack effects, C line map"]
