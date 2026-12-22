@@ -69,7 +69,7 @@ Or run a line of code:
 spyc run -c "print(sum([1, 2, 3]))"
 ```
 
-Inside that code `sys.argv[0]` is the path of a temporary file, not `-c`.
+The code runs from a temporary file: `sys.argv[0]` and tracebacks show that file's path, not `-c` or `<string>`.
 
 The terminal splits in two. SPyC stops at the first line and waits at the `(spyc)` prompt in its own pane. The script
 prints and reads `input()` in the other one: press `Ctrl-b` and an arrow key to move between them.

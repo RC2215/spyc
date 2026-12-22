@@ -111,6 +111,10 @@ When the frame watchpoint fires:
 - If it is `$spyc_left` and does not run script code, the watched frame has returned or unwound into library code.
   The tracker deletes the instruction watchpoint and sets `$spyc_left` to 0. The next stop comes from the frame
   watchpoint, when script code runs again.
+- **The end of the script:** when the script's module frame has returned or unwound, the tracker removes both watchpoints
+  and the program runs to its end. Script code that runs later, such as an `atexit` callback or a `__del__`, gives no
+  stops. Otherwise every frame change of the interpreter's shutdown is watched: printing the traceback of an uncaught
+  exception makes 25,242 of them, and that run took 23 s.
 - **Generator creation:** *(3.15)* calling a generator function pushes a frame whose first instruction is
   `RETURN_GENERATOR`, which copies the frame into the generator object and pops it. If the new frame's code has
   `CO_GENERATOR`, `CO_COROUTINE` or `CO_ASYNC_GENERATOR` set and its `instr_ptr` is at offset 0, the tracker does not

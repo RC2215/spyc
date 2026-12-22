@@ -27,7 +27,8 @@ The debug CPython and its source tree come from `SPYC_PYTHON` and `SPYC_CPYTHON_
 
 1. Check that `SCRIPT` exists. With `-c`, `CODE` is written in UTF-8 to `code.py` in the session's temporary directory
    (step 3) and that file is the script: line numbers and the panes refer to the lines of `CODE`, and the Python pane
-   names it `<string>`. Unlike `python -c`, `sys.argv[0]` is that file's path, not `'-c'`; the README says so.
+   names it `<string>`. Unlike `python -c`, `sys.argv[0]` is that file's path, not `'-c'`, and a
+   traceback names that path; the README says so.
 2. Get the metadata file with `_cases_cache.load_cases()` ([cases.md](cases.md#generation)). The image holds it already.
 3. Create the session's private temporary directory, a context manager that removes it when the session ends, and write
    the session's parameters to `session.json` there: the script, its arguments, the metadata path, the source dir, the

@@ -99,7 +99,8 @@ concept on the stack. An instruction or C function without one shows `No explana
 ### Python
 
 Title `Python · loop.py:3`, then numbered source lines with the current one marked `▶`. At an exception handler the
-title says `(handling an exception)`. At the `python` level a line `locals: total = 1, i = 2` follows, cut to the width.
+title says `(handling an exception)`. At the `python` level a line `locals: total = 1, i = 2` follows, cut to the width;
+with no locals to show, the line is left out.
 
 ### Bytecode
 
