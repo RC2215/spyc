@@ -18,4 +18,4 @@ levels.
 
 ## Consequences
 
-Each level has its own command, panes and explanations. Since 0012, `cstep` is delivered in v1.1.
+Each level has its own command, panes and explanations. Since 0012, `cstep` comes after v1.

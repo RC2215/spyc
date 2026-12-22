@@ -19,5 +19,4 @@ about 0.45 ms per instruction.
 
 ## Consequences
 
-The machine must provide hardware watchpoints. Breakpoints still use local `sys.monitoring` events in a narrow way
-that keeps specialization ([breakpoints.md](../specs/breakpoints.md)).
+The machine must provide hardware watchpoints. A line that runs thousands of instructions takes seconds to step over.

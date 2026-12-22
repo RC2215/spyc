@@ -9,7 +9,7 @@ SPyC needs a user interface and a way to talk to gdb.
 ## Decision
 
 Run everything in one process inside gdb, and redraw a plain screen at each step. Commands return a `DebuggerState`
-and a separate renderer draws it.
+and a separate renderer draws it. Since 0013, the program has a tmux pane of its own beside that screen.
 
 ## Alternatives considered
 

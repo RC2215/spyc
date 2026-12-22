@@ -6,7 +6,7 @@ and each part in its spec.
 
 ```mermaid
 flowchart TB
-    subgraph launcher["Launcher: any Python >= 3.10"]
+    subgraph launcher["Launcher: the image's Python 3.12"]
         cli["cli.py<br/>spyc run"]
         cache["_cases_cache.py<br/>load_cases()"]
         gen["_cases_gen.py<br/>run by the target CPython"]
@@ -20,7 +20,6 @@ flowchart TB
         commands["commands.py<br/>gdb commands, the only printer"]
         stepping["stepping.py<br/>Session: pystep, opstep, cdive, ..."]
         tracker["tracker.py<br/>watchpoints, Stop"]
-        breakpoints["breakpoints.py<br/>agent, pybreak, pycontinue"]
         frames["frames.py<br/>location, value stack, call stack"]
         cases["cases.py<br/>names, stack effects, C line map"]
         state["state.py<br/>DebuggerState"]
@@ -30,33 +29,29 @@ flowchart TB
 
     subgraph target["Debugged CPython 3.15"]
         script["the user's script"]
-        agent["breakpoint agent<br/>sys.monitoring tool"]
     end
 
-    output[("output file<br/>pty reader process")]
-    screen(["the screen"])
+    screen(["SPyC's tmux pane"])
+    program(["the program's tmux pane"])
 
     cli --> cache
     cache -- "runs" --> gen
     gen -- "writes" --> meta
     cli -- "writes" --> session
-    cli -- "exec gdb" --> init
+    cli -- "opens tmux, runs gdb" --> init
     init -- "reads" --> session
     init -- "registers" --> commands
     cases -- "loads" --> meta
 
     commands -- "calls" --> stepping
     stepping --> tracker
-    stepping --> breakpoints
     tracker -- "hardware watchpoints, ptrace" --> script
-    breakpoints -- "injects, audit events" --> agent
     tracker -- "Stop" --> stepping
     stepping -- "Stop" --> frames
     frames -- "reads memory via gdb and libpython.py" --> script
     frames -- "uses" --> cases
     frames -- "builds" --> state
-    script -- "prints" --> output
-    output --> state
+    script -- "prints, reads input()" --> program
     state -- "DebuggerState" --> render
     explain -- "texts" --> render
     render -- "text" --> commands
@@ -66,21 +61,21 @@ flowchart TB
 ## The flow of one command
 
 1. **Launcher.** `spyc run` finds or generates the bytecode metadata with the target CPython, writes
-   `session.json`, opens the pty for the script's output, and replaces itself with gdb.
-2. **Setup.** `rc_spyc.gdb.main()` loads the metadata into `Cases`, starts the tracker and the breakpoint agent,
-   and registers the commands.
+   `session.json`, and opens a tmux window with gdb in one pane and the program's terminal in the other.
+2. **Setup.** `rc_spyc.gdb.main()` loads the metadata into `Cases`, starts the tracker, and registers the
+   commands.
 3. **Step.** A command such as `opstep` calls the `Session` in `stepping.py`, which moves the process with the
-   tracker's watchpoints (or the agent, for breakpoints and the `pystep` fast-forward) until it returns a `Stop`.
+   tracker's watchpoints until it returns a `Stop`. The first `opstep` on a line moves nothing: it only changes the level.
 4. **Read.** `frames.py` reads the interpreter's memory at that stop: the Python location, the instructions of the
    line, the value stack with each `_PyStackRef` decoded and labeled from the stack effects in `Cases`, the locals
-   and the mixed call stack. With the output file, it makes a `DebuggerState`.
+   and the call stack. Together they make a `DebuggerState`.
 5. **Draw.** `render.py` turns the state into text, with the explanations from `explain.py`. Only `commands.py`
    prints it.
 
 ## Boundaries
 
-- Only `commands.py`, `stepping.py`, `tracker.py`, `breakpoints.py`, `frames.py` and `__init__.py` (inside `main()`)
+- Only `commands.py`, `stepping.py`, `tracker.py`, `frames.py` and `__init__.py` (inside `main()`)
   import `gdb`. `cases.py`, `state.py`, `render.py` and `explain.py` do not, so they are unit-tested without gdb.
 - The launcher side uses the stdlib only. `_cases_gen.py` runs in the target CPython, not in gdb.
-- Nothing of SPyC runs in the debugged CPython except the breakpoint agent.
+- Nothing of SPyC runs in the debugged CPython.
 - Dependencies point inward: the renderer depends on `DebuggerState`, never the reverse.

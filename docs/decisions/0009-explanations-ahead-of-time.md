@@ -17,5 +17,5 @@ it, checked by tests and two independent reviews.
 
 ## Consequences
 
-The explanations are data in the package, checked in CI. Since 0012, v1 ships the entries the corpus reaches and
-v1.1 the rest.
+The explanations are data in the package, checked in CI. Since 0012, v1 ships the entries the corpus reaches,
+about 90, and the rest follow.

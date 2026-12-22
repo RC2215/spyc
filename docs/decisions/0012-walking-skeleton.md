@@ -1,4 +1,4 @@
-# 12. v1 is a walking skeleton; v1.1 completes the design
+# 12. v1 is a walking skeleton
 
 Status: accepted.
 
@@ -9,8 +9,7 @@ and the plan held about 109.
 
 ## Decision
 
-v1 ships the levels that pdb lacks first, in Docker only; `cstep`, breakpoints, the PyPI package with `spyc check`,
-and full explanation coverage follow in v1.1.
+v1 ships the levels that pdb lacks first, in Docker only; `cstep` and full explanation coverage follow.
 
 ## Alternatives considered
 
@@ -18,5 +17,5 @@ and full explanation coverage follow in v1.1.
 
 ## Consequences
 
-Decisions 0004, 0006 and 0009 still hold: they are delivered across the two releases. See the
+Decisions 0004 and 0009 still hold: they are delivered across releases. See the
 [roadmap](../roadmap.md).
