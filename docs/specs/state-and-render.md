@@ -30,7 +30,6 @@ class Instruction:
     argrepr: str
     base: str | None        # the generic instruction it specializes, e.g. 'BINARY_OP'
     current: bool
-    breakpoint: bool        # shown in place of an INSTRUMENTED_LINE
 
 
 @dataclass(frozen=True)
@@ -77,32 +76,25 @@ class DebuggerState:
     value_stack: tuple[StackValue, ...]
     c_location: CLocation | None
     call_stack: tuple[StackEntry, ...]
-    output: tuple[str, ...] # the last lines the script printed, at most 5
-    output_lines: int       # how many lines it printed in all
     message: str | None     # a note on how the step ended, e.g. 'LOAD_SMALL_INT calls no C function'
     exit_status: int | None # set once the program has exited
 ```
 
-`c_location` is `None` at the `python` level. At the `bytecode` level it points at the first mapped line of the
-instruction's first micro-op, so the C pane shows what is about to run.
+`c_location` is `None` at the `python` and `bytecode` levels.
 
 ## Panes
 
-| Pane | Name for `show`/`hide` | `python` | `bytecode` | `c` |
-|---|---|---|---|---|
-| Python | `python` | 7 lines around the current one, and the locals | 3 lines | the current line |
-| Bytecode | `bytecode` | | the line's instructions | the current instruction, with "inside PART" |
-| C | `c` | | yes | yes |
-| Value stack | `stack` | | yes | yes |
-| Call stack | `calls` | yes | yes | yes |
-| Output | `output` | yes | yes | yes |
+| Pane | `python` | `bytecode` | `c` |
+|---|---|---|---|
+| Python | 7 lines around the current one, and the locals | 3 lines | the current line |
+| Bytecode | | the line's instructions | the current instruction, with "inside PART" |
+| C | | | yes |
+| Value stack | | yes | yes |
+| Call stack | yes | yes | yes |
 
-- `spyc show NAME` and `spyc hide NAME` add or remove a pane at every level, for the rest of the session.
-  An unknown name raises `SpycException(f'Unknown pane {name!r}: choose from {", ".join(PANES)}')`, which
-  `commands.py` turns into `gdb.GdbError`.
-- `spyc generated on|off` switches the C pane in the eval loop to `generated_cases.c.h`, and makes `cstep` stop on
-  scaffolding lines too ([stepping.md](stepping.md#cstep)).
-- `output` prints everything the script has printed so far, without redrawing the screen.
+Under the Bytecode, C and Value stack panes comes an explanation, in at most two dim lines
+([explanations.md](explanations.md)): of the current instruction, of the C function or micro-op, and of the first
+concept on the stack. An instruction or C function without one shows `No explanation yet`.
 
 ### Python
 
@@ -112,24 +104,23 @@ title says `(handling an exception)`. At the `python` level a line `locals: tota
 ### Bytecode
 
 Title `Bytecode · line 3`. One row per instruction: the marker, the opname padded to the longest, the argrepr, and a
-note: `specialized from BINARY_OP` for a specialized instruction, `breakpoint` for one under an `INSTRUMENTED_LINE`.
-At most 12 rows, as a window around the current one. Under the pane, the current instruction's explanation in one
-dim line ([explanations.md](explanations.md)).
+note: `specialized from BINARY_OP` for a specialized instruction.
+At most 12 rows, as a window around the current one.
 
 ### C
 
-In the eval loop, the title is `C · Python/bytecodes.c:LINE · ` and the instruction's micro-op chain, with repeats
+Shown only at the `c` level. In the eval loop, after `pyreturn`, the title is `C · Python/bytecodes.c:LINE · ` and the instruction's micro-op chain, with repeats
 folded: `_GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + _POP_TOP_INT ×2`, the current part in bold.
 The body is the current part's lines from `bytecodes.c`, the current line marked, at most 15 lines as a window.
 
 - Lines that compile to nothing in this build are dim: DSL lines such as `DEAD(...)`, free-threaded-only blocks,
   `assert`s and statistics ([cases.md](cases.md#compiled-out-lines)). *(3.15)* `bytecodes.c` has 189 DSL lines,
   19 `#ifdef Py_GIL_DISABLED` blocks, 309 `assert(` lines and 88 `STAT_INC(` lines.
-- With `generated on`, or at a scaffolding line, the body is `generated_cases.c.h` around the line instead, the title
+- At a scaffolding line, the body is `generated_cases.c.h` around the line instead, the title
   names it, and scaffolding lines are drawn in the scaffolding color.
 
 In a C function, the title is `C · Objects/longobject.c:3873 · _PyCompactLong_Add`, and the body is the function's
-lines, at most 15 as a window. Under the pane, the explanation of the current micro-op or C function.
+lines, at most 15 as a window.
 
 ### Value stack
 
@@ -141,24 +132,20 @@ At most 10 rows, then `... N more`. An empty stack shows `(empty)`.
 
 ### Call stack
 
-Title `Call stack (Python + C)`. One row per entry, newest first: `py` or `c`, `file:line`, the function.
+Title `Call stack (Python + C)`. The current C function, then the Python frames, newest first
+([frames.md](frames.md#call-stack)): `py` or `c`, `file:line`, the function.
 At most 8 rows, then `... N more`.
-
-### Output
-
-Title `Output (last 5 lines · output shows all)`. The last lines the script printed, or `(nothing printed yet)`.
 
 ### Footer
 
-The message, if any, then at exit `The program exited with status N`. The prompt is gdb's own, set to `spyc> `.
+The message, if any, then at exit `The program exited with status N`. At the exit there are no panes.
+The prompt is gdb's own, set to `(spyc) `.
 
 ## Layout
 
-- The width is the terminal's columns (`shutil.get_terminal_size()`, 80 when not a terminal); `--commands` uses
-  100. Every line is cut to the width, ending in `…`.
-- Below 160 columns, panes stack in the order of the table above, with one blank line between them.
-- From 160 columns: Python and Bytecode on the left, C on the right, each half the width less a 3-column gap; then
-  Value stack, Call stack and Output side by side below, a third of the width each.
+- The width is that of SPyC's tmux pane (`shutil.get_terminal_size()`); `--commands` uses 100. Every line is cut to the
+  width, ending in `…`; an explanation is wrapped to two lines first.
+- Panes stack in the order of the table above, with one blank line between them.
 - Each step clears the screen (`\x1b[H\x1b[2J`) on a terminal. `--commands` never clears.
 
 ## Colors
@@ -170,7 +157,7 @@ Only on a TTY, and never when `NO_COLOR` is set. 16 ANSI colors, so the terminal
 | Python title | bright blue |
 | Bytecode title | yellow |
 | C title | green |
-| Value stack, Call stack, Output titles | bright black |
+| Value stack, Call stack titles | bright black |
 | Current line | bold, marked `▶` |
 | Consumed values | red |
 | New values | green |
@@ -190,8 +177,6 @@ class Renderer:
     :param explanations: The explanation data.
     :param width: Columns to draw in.
     :param color: Draw with ANSI colors.
-    :param panes: Pane names to show at every level, on top of the defaults.
-    :param hidden: Pane names to hide at every level.
     """
 
     def render(self, state: DebuggerState) -> str: ...
@@ -203,19 +188,30 @@ The renderer reads source files through a small cache keyed by path, so a test c
 
 ```
 Example: python level
-  Given: the state at loop.py line 3, second iteration, level python, locals total = 1, i = 2
+  Given: the state at loop.py line 3, third iteration, level python, locals total = 1, i = 2
   When: render at width 100, no color
-  Then the screen has the panes Python, Call stack and Output, in that order
+  Then the screen has the panes Python and Call stack, in that order
   And the Python pane shows lines 1 to 4 with "▶ 3" and "locals: total = 1, i = 2"
-  And the Output pane says "(nothing printed yet)"
 ```
 
 ```
 Example: bytecode level
   Given: the state at BINARY_OP_ADD_INT, level bytecode
   Then the Bytecode pane has 5 rows, the third marked, with "specialized from BINARY_OP"
-  And the C title ends with "_GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + _POP_TOP_INT ×2"
+  And the screen has no C pane
   And the Value stack rows are right int 2 immortal consumed, left int 1 immortal consumed, null_or_index NULL, iter range_iterator
+```
+
+```
+Example: C level, back in the eval loop
+  Given: the state at BINARY_OP_ADD_INT, level c, after pyreturn
+  Then the C title ends with "_GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + _POP_TOP_INT ×2"
+```
+
+```
+Example: no explanation
+  Given: the state in a C function that has no entry
+  Then the line under the C pane is "No explanation yet"
 ```
 
 ```
@@ -225,19 +221,7 @@ Example: dim lines
 ```
 
 ```
-Example: wide layout
-  Given: the bytecode level state, width 170
-  Then Python and Bytecode are on the left, C on the right, and the three bottom panes share one row
-```
-
-```
 Example: no color
   Given: NO_COLOR=1 on a TTY
   Then the screen contains no escape sequence
-```
-
-```
-Example: hide a pane
-  Given: spyc hide calls
-  Then no screen at any level has a Call stack pane until spyc show calls
 ```

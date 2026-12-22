@@ -1,7 +1,7 @@
 # Frames
 
 `rc_spyc/gdb/frames.py`. Turns the addresses the [tracker](tracker.md) reports into what the screen shows:
-the Python location, the instructions of the current line, the value stack, the locals and the mixed call stack.
+the Python location, the instructions of the current line, the value stack, the locals and the call stack.
 It only reads memory: it never calls into the debugged interpreter, except `_Py_GetBaseCodeUnit` (below).
 
 Rests on spikes S1 and S3 (see [README](README.md#spikes)).
@@ -49,7 +49,7 @@ The Bytecode pane lists every instruction whose offset falls in the current line
 - Inline cache entries are skipped: each opcode's cache size comes from the cases metadata
   ([cases.md](cases.md#metadata-file)).
 - `EXTENDED_ARG` is folded into the next instruction's oparg, as `dis` does.
-- *(3.15)* An instrumented opcode (`INSTRUMENTED_LINE`, from a breakpoint) is shown with the opcode it stands for,
+- *(3.15)* An instrumented opcode (when the script itself uses `sys.monitoring` or `sys.settrace`) is shown with the opcode it stands for,
   from a gdb call to `_Py_GetBaseCodeUnit(code, offset)`, an exported function. It is the only call into the
   interpreter.
 - A specialized opcode carries its base: `BINARY_OP_ADD_INT` shows "specialized from `BINARY_OP`", using the family
@@ -145,18 +145,16 @@ repr rules: `locals: total = 1, i = 2`. At module level, the module's globals th
 instead: names from the module code's `co_names` that exist in the globals dict, leaving out modules, functions and
 classes, which would crowd the line.
 
-## Mixed call stack
+## Call stack
 
-Newest first. gdb's C frames are walked from the newest; each `_PyEval_EvalFrameDefault` C frame is replaced by
-itself followed by the Python frames it runs. The Python frames come from the `tstate->current_frame` chain,
-following `previous`, split at each entry frame (`owner == FRAME_OWNED_BY_INTERPRETER`) between the eval loop C
-frames from newest to oldest; never from an eval loop's `frame` local, which is stale right after a frame push.
-Then:
+Newest first: the current C function, then the Python frames.
 
-- C frames whose source is under `Include/` (inline helpers) are hidden.
-- The breakpoint agent's Python frames (file `<spyc>`) are hidden, with the C frames between them and the script
-  frame below them: `sys_audit_impl`, the callback's eval loop and `_Py_call_instrumentation_line`. They are seen
-  only after Ctrl-C in the middle of a callback.
+- **The C entry** is gdb's newest C frame whose source is not under `Include/` (inline helpers). In the eval loop it is
+  `_PyEval_EvalFrameDefault` with its line in `generated_cases.c.h`; after `cdive`, the function it landed in. The C
+  frames below it are not listed.
+- **The Python entries** come from the `tstate->current_frame` chain, following `previous` and passing over entry frames
+  (`owner == FRAME_OWNED_BY_INTERPRETER`), never from an eval loop's `frame` local, which is stale right after a frame
+  push. Library frames between two frames of the script are listed.
 - Everything below the outermost frame of the script (the interpreter's startup, `runpy`, `main`) is cut.
 - Each entry is `py` or `c`, with file name, line and function.
 
@@ -234,10 +232,10 @@ Example: exception handler
 ```
 
 ```
-Example: mixed call stack after cdive
+Example: call stack after cdive
   Given: tests/scripts/loop.py, cdive at BINARY_OP_ADD_INT
   Then call_stack() is
-    c longobject.c _PyCompactLong_Add, c generated_cases.c.h _PyEval_EvalFrameDefault, py loop.py:3 <module>
+    c longobject.c _PyCompactLong_Add, py loop.py:3 <module>
 ```
 
 ```

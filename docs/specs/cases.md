@@ -35,7 +35,7 @@ Rests on spikes S4 and S4b (see [README](README.md#spikes)).
 
 The source dir is the target's `sysconfig.get_config_var('abs_srcdir')`. In the Docker image it is the kept
 source tree. If it has no `Python/bytecodes.c`, the launcher stops with
-`SpycException(f'CPython source not found in {source_dir}')`, and `spyc check` reports the same.
+`SpycException(f'CPython source not found in {source_dir}')`.
 
 ### Cache
 
@@ -140,7 +140,7 @@ when it does run, the step shows the `FOR_ITER` that leads to it, as CPython its
 
 ### Compiled-out lines
 
-A line of `bytecodes.c` is **compiled out**, drawn dim and never a `cstep` stop, when it runs no code in the
+A line of `bytecodes.c` is **compiled out**, drawn dim, when it runs no code in the
 supported build. *(3.15)* There are three kinds:
 
 - **DSL lines:** the generator reads them and emits nothing, so no generated line maps to them. 189 lines of
@@ -163,7 +163,6 @@ reads the generated lines that have one, once per session, from `gdb.Symtab.line
 
 *(3.15)* With `--with-tail-call-interp` (clang only) each instruction is its own C function and `TARGET` means
 something else. The Docker image builds with gcc and computed gotos, which is the layout the map expects.
-`spyc check` reports a build whose `sysconfig.get_config_var('_Py_TAIL_CALL_INTERP')` is true as unsupported.
 
 ## Interface
 

@@ -19,8 +19,7 @@ Measured in S0 on the same function:
 | LINE | `INSTRUMENTED_LINE` at every line start, `BINARY_OP_ADD_INT` and `CALL_BUILTIN_CLASS` elsewhere |
 | INSTRUCTION | `INSTRUMENTED_INSTRUCTION` everywhere |
 
-The tracker therefore uses hardware watchpoints only. [breakpoints.md](breakpoints.md) uses local LINE events in a
-narrow way that keeps specialization, for `pycontinue` and the `pystep` fast-forward only.
+The tracker therefore uses hardware watchpoints only.
 
 ## Mechanism
 
@@ -96,10 +95,9 @@ other kinds of writes were at other lines (`YIELD_VALUE` save at `generated_case
 ### Re-dispatch
 
 An instruction that rewrites itself and runs again gives two stops at the same address: a specializing instruction
-(`GET_ITER` becoming `GET_ITER_SELF` through `DISPATCH_SAME_OPARG`), and `INSTRUMENTED_LINE` running the original
-instruction at a breakpoint line. The second stop has `Stop.reason` set to `'redispatch'`, and the screen says
+(`GET_ITER` becoming `GET_ITER_SELF` through `DISPATCH_SAME_OPARG`). The second stop has `Stop.reason` set to `'redispatch'`, and the screen says
 `GET_ITER specialized itself into GET_ITER_SELF and runs again`. A stop is a re-dispatch when it is in the same frame
-and at the same address as the previous stop, and the opcode there changed in between or was `INSTRUMENTED_LINE`.
+and at the same address as the previous stop, and the opcode there changed in between.
 A loop of one instruction (`while True: pass`) keeps the same opcode, so each iteration is an ordinary stop.
 
 ### Frame changes
@@ -162,8 +160,6 @@ class Tracker:
 
     def start(self) -> Stop: ...
     def next_instruction(self, scope: Scope = 'any') -> Stop: ...
-    def narrow(self, frame: int) -> None: ...
-    def widen(self) -> None: ...
     def suspend(self) -> None: ...
     def resume(self) -> None: ...
     def resync(self) -> Stop | None: ...
@@ -176,7 +172,7 @@ class Stop:
     opcode: int
     oparg: int
     new_frame: bool     # True on the first stop in a frame the tracker just moved to
-    reason: StopReason  # 'instruction', 'redispatch', 'breakpoint' or 'resync'
+    reason: StopReason  # 'instruction', 'redispatch' or 'resync'
 
 
 class ProgramExited(SpycException):
@@ -188,15 +184,12 @@ class ProgramExited(SpycException):
   the process ends. `Scope` is `Literal['any', 'here', 'out']`: `'here'` stops only in the watched frame `F` or in
   `P`, the newest script frame older than it, for `pynext`; `'out'` stops only in `P`, for `pyfinish`. Both narrow
   the frame watchpoint's condition to those addresses, so deeper frames run without stops.
-- `narrow(frame)` and `widen()` narrow the frame watchpoint to script frames other than `frame` and back, for the
-  `pystep` fast-forward.
-- `suspend()` and `resume()` remove and restore the watchpoints, for `cstep`, `cdive` and `pycontinue`, which move
-  the process by other means.
+- `suspend()` and `resume()` remove and restore the watchpoints, for `cdive`, which moves the process by other means.
 - `resync()` rebuilds the watchpoints from the process as it is: it walks `tstate->current_frame` back to the newest
-  script frame. It is used after `pycontinue`, after a C-level command or a gdb command, and after Ctrl-C. It returns `None` when no
+  script frame. It is used after a C-level command or a gdb command, and after Ctrl-C. It returns `None` when no
   script frame is on the stack; the session then runs `next_instruction()` to the next script instruction.
 - Only the main thread is followed: `TS` is the main thread's state. A thread started by the script runs without
-  stops, and a breakpoint hit in it is ignored.
+  stops.
 - The tracker never prints and never formats: it returns addresses and numbers. [frames.md](frames.md) turns them into
   locations and values.
 
@@ -205,7 +198,7 @@ class ProgramExited(SpycException):
 | Situation | Error |
 |---|---|
 | No hardware watchpoint (no debug registers, as in some VMs and emulators) | `SpycException('Hardware watchpoints are not available on this machine')` |
-| The script never starts (syntax error, missing file) | `ProgramExited` with the interpreter's exit status; its stderr goes to the Output pane |
+| The script never starts (syntax error, missing file) | `ProgramExited` with the interpreter's exit status; its stderr is in the program's pane |
 | The user presses Ctrl-C while the tracker is running | The command stops, `resync()` runs, and the screen shows where the program is |
 
 ## Performance
@@ -220,12 +213,8 @@ class ProgramExited(SpycException):
 | `squares = [x * x for x in range(2000)]`, one `pystep`, instruction by instruction | 12,016 stops, 8.5 s (comprehensions are inlined since 3.12, so every iteration runs in the script frame) |
 | `statistics.mean()` of 2,000 items, one `pystep` | about 4,050 frame changes, 1.3 s |
 
-**Budget:** a stepping command should end within 2 s on the test scripts. Two measures keep it there:
-- `pystep` fast-forwards a line that runs many instructions ([stepping.md](stepping.md#pystep)).
-- A spike early in the roadmap tests replacing the frame watchpoint with *local* `sys.monitoring` PY_START,
-  PY_RESUME, PY_RETURN, PY_YIELD and PY_UNWIND events on the script's code objects, delivered through the
-  breakpoint agent. None of them touches a specializable instruction except `RESUME`. If it holds, library code
-  runs at native speed and the frame-change cost above disappears.
+**Budget:** a stepping command should end within 2 s on the test scripts. A line that runs thousands of instructions,
+such as the comprehension above, takes longer: SPyC runs them all, and never instruments the script to go faster.
 
 While a command runs for more than one second, the `progress` callback lets `commands.py` print a one-line progress
 message, and Ctrl-C stops the command. Performance examples assert counts, not times, so they hold on a slow CI

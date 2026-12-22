@@ -1,8 +1,8 @@
 # Explanations
 
 `rc_spyc/gdb/explain.py` reads `rc_spyc/gdb/explanations.json`; `tools/explanations/` holds the checks that keep it
-right. The explanations are short English texts written ahead of time, one per symbol, shown in a dim line under
-the pane they belong to. Nothing is generated at run time.
+right. The explanations are short English texts written ahead of time, one per symbol, shown in at most two dim lines
+under the pane they belong to. Nothing is generated at run time.
 
 ## What is covered
 
@@ -11,27 +11,24 @@ candidates:
 
 | Kind | Key | Count (3.15.3) | Shown under |
 |---|---|---|---|
-| `instruction` | Opcode name: generic and specialized, as in the metadata's `instructions` (pseudo-ops excluded) | 122 generic, 91 specialized, plus `INSTRUMENTED_LINE` | Bytecode |
+| `instruction` | Opcode name: generic and specialized, as in the metadata's `instructions` (pseudo-ops excluded) | 122 generic, 91 specialized | Bytecode |
 | `uop` | Micro-op name, only where it says more than its instruction | up to 243 | C, in the eval loop |
 | `macro` | A C macro or helper that recurs in `bytecodes.c` (`EXIT_IF`, `DEOPT_IF`, `PyStackRef_CLOSE`, ...) | 52 | C, when the current line uses it |
-| `function` | A C function `cdive` lands on often | about 40 | C, in that function |
+| `function` | A C function `cdive` lands on often | 20 | C, in that function |
 | `concept` | An idea the value stack shows without naming it | 5 | Value stack |
 | `skip` | The entries for lines that are safe to skip: `skip` and `skip-dsl` | 2 | C, on a dim line |
 
 v1 covers what the corpus reaches: about 60 instructions, the 20 most frequent `cdive` landings, the concepts and
-the skip entries, about 90 entries. v1.1 completes the instructions, about 300 entries in all; for the other kinds
-the inventory's tier A is the list, and an entry is added later only with its checks
-([roadmap](../roadmap.md)).
+the skip entries, about 90 entries ([roadmap](../roadmap.md)). An entry is added later only with its checks.
 
 - **Functions:** the list comes from a corpus, `tests/corpus/*.py` (a loop, a function call, a class, a dict,
   a comprehension, string formatting, an exception, a generator, an import). The tool `tools/explanations/landings.py`
-  runs `cdive` on every instruction of the corpus and counts where it lands. The most frequent landings, up to 40,
+  runs `cdive` on every instruction of the corpus and counts where it lands. The 20 most frequent landings
   get an entry.
 - **Concepts** are the five with a trigger on the value stack, checked in order, and the first match is shown:
   a tagged int (`tagged-int`), an immortal object (`stackref-immortal`), a borrowed reference
   (`stackref-borrowed`), a `NULL` (`stack-null`), a value marked new (`value-stack`). A concept without a trigger
   would never be shown, so there is none.
-- **Instruction instrumented for a breakpoint:** the `INSTRUMENTED_LINE` entry, shown with the original instruction's.
 
 ## Form
 
@@ -87,7 +84,7 @@ from the local source tree, for writing and reviewing.
 | Symbols | unit, with the CPython source | The key is not an instruction or micro-op of the metadata, not a macro defined in the tree, or not a C function defined in the tree |
 | Evidence | unit, with the CPython source | No line of `file` inside the symbol's own range has the fingerprint. The range of an instruction or micro-op is its definition in `bytecodes.c`, from the metadata ([cases.md](cases.md#interface)); of a function, its body, from the line table of the build; of a macro, its `#define`; of a concept, the lines named in the entry as `file:first-last`. A fingerprint of `DISPATCH();` or `}` matches hundreds of lines of the file, but rarely one inside the right range |
 | Reach | `@pytest.mark.gdb` | Running the snippet under SPyC never reaches `reaches` (an instruction start, or a breakpoint on the C function) |
-| Coverage | unit, with the CPython source | In v1 it never fails: it reports the instructions of the metadata with no entry. In v1.1 it fails on any. `CACHE`, `RESERVED` and `ENTER_EXECUTOR` (never run in this build) are exempt |
+| Coverage | unit, with the CPython source | It never fails: it reports the instructions of the metadata with no entry. `CACHE`, `RESERVED` and `ENTER_EXECUTOR` (never run in this build) are exempt |
 | Reviews | unit | An entry has `reviews` below 2 |
 
 The checks that need the CPython source run inside the Docker image and in the `gdb` CI job, where the source is.
@@ -126,7 +123,7 @@ class Explanations:
 - `get()` returns the text of an instruction, micro-op, function or concept, or `None`.
 - `for_line()` returns the entry of the first macro the C line uses, or the `skip` or `skip-dsl` entry for a dim
   line.
-- A missing explanation is never an error: the pane shows the code alone.
+- A missing explanation is never an error: the pane says `No explanation yet` ([state-and-render.md](state-and-render.md#panes)).
 
 ## Examples
 

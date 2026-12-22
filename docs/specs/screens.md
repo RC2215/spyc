@@ -27,14 +27,13 @@ Call stack (Python + C)
 c   generated_cases.c.h:9837     _PyEval_EvalFrameDefault
 py  loop.py:3                    <module>
 
-Output (last 5 lines · output shows all)
-(nothing printed yet)
-spyc>
+(spyc)
 ```
 
 ## opstep
 
-After `on` to `BINARY_OP_ADD_INT`.
+After `pn` to line 3 in the third iteration, then `on` three times: the first shows `LOAD_NAME total`, the third arrives
+at `BINARY_OP_ADD_INT`.
 
 ```
 Python · loop.py:3
@@ -48,32 +47,23 @@ Bytecode · line 3
 ▶   BINARY_OP_ADD_INT      +=                     specialized from BINARY_OP
     STORE_NAME             total
     JUMP_BACKWARD_NO_JIT   to FOR_ITER_RANGE      specialized from JUMP_BACKWARD
-Adds two ints. CPython saw that both sides were compact ints, so it swapped the generic BINARY_OP for ...
-
-C · Python/bytecodes.c:641 · _GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + _POP_TOP_INT ×2
-  640         op(_GUARD_TOS_INT, (value -- value)) {
-▶ 641             PyObject *value_o = PyStackRef_AsPyObjectBorrow(value);
-  642             EXIT_IF(!_PyLong_CheckExactAndCompact(value_o));
-  643         }
-Checks that the top of the stack is still a compact int. EXIT_IF leaves the fast path if it is not.
+Adds two ints. CPython saw that both sides were compact ints, of one 30-bit digit, so it swapped the
+generic BINARY_OP for this fast path; any other value sends it back.
 
 Value stack · BINARY_OP_ADD_INT (left, right -- res)
 ▶ right          int    2   immortal     ← consumed
 ▶ left           int    1   immortal     ← consumed
   null_or_index  NULL
   iter           range_iterator
+An immortal object is never freed, so CPython does not count references to it. None, True and small
+ints are immortal.
 
 Call stack (Python + C)
 c   generated_cases.c.h:178      _PyEval_EvalFrameDefault
 py  loop.py:3                    <module>
 
-Output (last 5 lines · output shows all)
-(nothing printed yet)
-spyc>
+(spyc)
 ```
-
-At an instruction start the C pane shows the first line the instruction will run; the gdb location in the call stack
-is the prologue line where the tracker stopped.
 
 ## cdive
 
@@ -86,6 +76,8 @@ Python · loop.py:3
 
 Bytecode
 ▶   BINARY_OP_ADD_INT  +=        inside _BINARY_OP_ADD_INT
+Adds two ints. CPython saw that both sides were compact ints, of one 30-bit digit, so it swapped the
+generic BINARY_OP for this fast path; any other value sends it back.
 
 C · Objects/longobject.c:3873 · _PyCompactLong_Add
  3870 _PyCompactLong_Add(PyLongObject *a, PyLongObject *b)
@@ -94,33 +86,65 @@ C · Objects/longobject.c:3873 · _PyCompactLong_Add
 ▶3873     stwodigits v = medium_value(a) + medium_value(b);
  3874     return medium_from_stwodigits(v);
  3875 }
-Compact ints fit in one machine word, so the add is a plain C +; the result becomes a Python int again ...
+Each compact int fits in one machine word, so the add is a plain C +. The result then becomes a
+Python int again.
 
 Value stack (at the start of BINARY_OP_ADD_INT)
   right          int    2   immortal
   left           int    1   immortal
   null_or_index  NULL
   iter           range_iterator
+An immortal object is never freed, so CPython does not count references to it. None, True and small
+ints are immortal.
 
 Call stack (Python + C)
 c   longobject.c:3873            _PyCompactLong_Add
-c   generated_cases.c.h:217      _PyEval_EvalFrameDefault
 py  loop.py:3                    <module>
 
-Output (last 5 lines · output shows all)
-(nothing printed yet)
-spyc>
+(spyc)
 ```
 
-## Wide
+## pyreturn
 
-From 160 columns, Python and Bytecode sit on the left and C on the right; Value stack, Call stack and Output share
-the row below ([state-and-render.md](state-and-render.md#layout)).
+After `cr` from `_PyCompactLong_Add`: the instruction's own C code, on the line after the call.
+
+```
+Python · loop.py:3
+▶ 3     total += i
+
+Bytecode
+▶   BINARY_OP_ADD_INT  +=        inside _BINARY_OP_ADD_INT
+Adds two ints. CPython saw that both sides were compact ints, of one 30-bit digit, so it swapped the
+generic BINARY_OP for this fast path; any other value sends it back.
+
+C · Python/bytecodes.c:681 · _GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + _POP_TOP_INT ×2
+  672 to 680  (bytecodes.c)
+▶ 681         (bytecodes.c)
+  682 to 685  (bytecodes.c)
+Leaves the fast path when the condition is true: the instruction then runs again in its generic
+form.
+
+Value stack (at the start of BINARY_OP_ADD_INT)
+  right          int    2   immortal
+  left           int    1   immortal
+  null_or_index  NULL
+  iter           range_iterator
+An immortal object is never freed, so CPython does not count references to it. None, True and small
+ints are immortal.
+
+Call stack (Python + C)
+c   generated_cases.c.h:218      _PyEval_EvalFrameDefault
+py  loop.py:3                    <module>
+
+(spyc)
+```
+
+`(bytecodes.c)` stands for CPython's own lines, which are not copied here; the screen shows them.
 
 ## Changes from the mock-ups
 
-- The call stack lists an eval loop frame above the Python frames it runs, as [frames.md](frames.md#mixed-call-stack)
-  specifies; the Main mock-up had them the other way round.
+- The call stack lists the current C function above the Python frames, as [frames.md](frames.md#call-stack) specifies.
+- The C pane appears only after `cdive`, and the program's output is in its own tmux pane.
 - `JUMP_BACKWARD` is `JUMP_BACKWARD_NO_JIT` in a build without the JIT, and its target shows the target's current
   name, `FOR_ITER_RANGE`.
 - Explanation texts above are placeholders; the real ones come from [explanations.md](explanations.md).
