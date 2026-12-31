@@ -17,7 +17,9 @@ spyc/spike/install.sh
 In a clone that you already have, run `git switch claude/spike-mvp && git pull`, then `spike/install.sh`. If you set the
 `spyc` alias that this README used to give, run `unalias spyc` too, or open a new terminal.
 
-This installs a `spyc` command in `~/.local/bin`, without sudo. From any directory:
+This installs a `spyc` command in `~/.local/bin`, without sudo. If you cannot write there, give another directory:
+`spike/install.sh DIRECTORY`. Run it on the machine itself and not inside a container, because Docker has to see the same
+files as your terminal. Then, from any directory:
 
 ```bash
 spyc ~/project/my_script.py its arguments

@@ -6,8 +6,9 @@ usage='usage: spyc [--commands FILE] SCRIPT [ARGS...]
 
 --commands FILE  run the commands in FILE, print each screen and exit
 --uninstall      remove this command and its Docker image'
-data=$HOME/.local/share/spyc-prototype
+data=$(dirname "$(realpath "$0")")
 name=spyc-prototype
+container='If this terminal is inside a container, use SPyC on the machine itself: Docker has to see the same files'
 
 fail() {
     echo "spyc: $1" >&2
@@ -16,13 +17,15 @@ fail() {
 
 need_docker() {
     local error
-    command -v docker > /dev/null || fail 'Docker is not installed. See https://docs.docker.com/engine/install/'
+    command -v docker > /dev/null || fail "Docker is not installed. See https://docs.docker.com/engine/install/
+$container"
     error=$(docker version 2>&1 > /dev/null) && return
     case $error in
         *'permission denied'*)
             fail 'your user may not use Docker. Run: sudo usermod -aG docker "$USER", then log out and in again' ;;
         *) fail "Docker does not answer. If it is not running, start it: sudo systemctl start docker
-$error" ;;
+$error
+$container" ;;
     esac
 }
 
@@ -34,11 +37,12 @@ remove_images() { # all of them, except the one given
 }
 
 uninstall() {
+    [[ $data == */share/$name ]] || fail 'this is not an installed command'
     if command -v docker > /dev/null; then
         need_docker
         remove_images
     fi
-    rm -rf "$data" "$HOME/.local/bin/spyc"
+    rm -rf "$data" "${data%/share/*}/bin/spyc"
     echo 'Removed the spyc command and its image. To free the build cache of all your projects too: docker builder prune'
 }
 
@@ -86,4 +90,8 @@ if ! docker image inspect "$image" > /dev/null 2>&1; then
     docker build -t "$image" "$data/image" >&2 || fail 'the build failed. The reason is above'
     remove_images "$image"
 fi
-exec docker run "${options[@]}" -w "$here" "$image" "${commands[@]}" "$script" "$@"
+status=0
+docker run "${options[@]}" -w "$here" "$image" "${commands[@]}" "$script" "$@" || status=$?
+[[ $status != 125 ]] || fail "Docker could not start SPyC. The reason is above
+$container"
+exit "$status"

@@ -1,9 +1,11 @@
 #!/bin/bash
-# Installs the spyc command for the current user, without sudo. Run it again after git pull to update.
+# Installs the spyc command, without sudo: install.sh [DIRECTORY]. The default is ~/.local.
+# Run it again after git pull to update.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-data=$HOME/.local/share/spyc-prototype
-bin=$HOME/.local/bin
+prefix=$(realpath -m "${1:-$HOME/.local}")
+data=$prefix/share/spyc-prototype
+bin=$prefix/bin
 
 fail() {
     echo "install.sh: $1" >&2
@@ -15,9 +17,13 @@ if [[ -e $bin/spyc || -L $bin/spyc ]] && [[ $(readlink "$bin/spyc") != "$data/sp
     fail "$bin/spyc already exists and is another program. Move it away first"
 fi
 
+if ! mkdir -p "$prefix/share" "$bin" 2> /dev/null || [[ ! -w $prefix/share || ! -w $bin ]]; then
+    fail "cannot write to $prefix. Choose a directory that you can write to: $0 DIRECTORY"
+fi
+
 # A copy, so that the command still works after the clone moves to another branch.
 rm -rf "$data"
-mkdir -p "$data/image" "$bin"
+mkdir -p "$data/image"
 cp -R "$here"/{Dockerfile,build.sh,cpython,spyc,spyc_inside} "$data/image"
 (cd "$data/image" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12) > "$data/version"
 cp "$here/spyc-host" "$data/spyc"
@@ -25,10 +31,15 @@ ln -sfn "$data/spyc" "$bin/spyc"
 
 echo "Installed $bin/spyc. Try: spyc $here/examples/getcwd.py"
 echo 'The first run builds the Docker image, which takes a few minutes.'
+if [[ -e /.dockerenv || -e /run/.containerenv ]]; then
+    echo
+    echo 'This terminal is inside a container. SPyC works only where Docker sees the same files as the terminal, so if it'
+    echo 'does not start here, install it on the machine itself.'
+fi
 if [[ :$PATH: != *":$bin:"* ]]; then
     echo
-    echo "$bin is not in your PATH. Add this line to ~/.bashrc, or to your shell's own startup file, and open a new terminal:"
-    echo '    export PATH="$HOME/.local/bin:$PATH"'
+    echo "$bin is not in your PATH. Run this line, and add it to ~/.bashrc or to your shell's own startup file:"
+    echo "    export PATH=\"$bin:\$PATH\""
 fi
 if files=$(grep -ls '^\s*alias spyc=' ~/.bashrc ~/.bash_aliases ~/.zshrc); [[ $files ]]; then
     echo
