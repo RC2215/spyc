@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the spyc command, without sudo: install.sh [DIRECTORY]. The default is ~/.local.
+# Installs the spyc command and builds its Docker image, without sudo: install.sh [DIRECTORY]. The default is ~/.local.
 # Run it again after git pull to update.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -29,13 +29,14 @@ cp -R "$here"/{Dockerfile,build.sh,cpython,spyc,spyc_inside} "$data/image"
 cp "$here/spyc-host" "$data/spyc"
 ln -sfn "$data/spyc" "$bin/spyc"
 
-echo "Installed $bin/spyc. Try: spyc $here/examples/getcwd.py"
-echo 'The first run builds the Docker image, which takes a few minutes.'
 if [[ -e /.dockerenv || -e /run/.containerenv ]]; then
-    echo
     echo 'This terminal is inside a container. SPyC works only where Docker sees the same files as the terminal, so if it'
     echo 'does not start here, install it on the machine itself.'
+    echo
 fi
+"$data/spyc" --build || fail 'the image is not ready. Solve the problem above and run install.sh again'
+
+echo "Installed $bin/spyc. Try: spyc $here/examples/getcwd.py"
 if [[ :$PATH: != *":$bin:"* ]]; then
     echo
     echo "$bin is not in your PATH. Run this line, and add it to ~/.bashrc or to your shell's own startup file:"

@@ -2,9 +2,10 @@
 # The spyc command that install.sh installs: runs SPyC in its Docker image, and builds the image when it is missing or old.
 set -euo pipefail
 usage='usage: spyc [--commands FILE] SCRIPT [ARGS...]
-       spyc --uninstall
+       spyc --build | --uninstall
 
 --commands FILE  run the commands in FILE, print each screen and exit
+--build          build the Docker image now, if it is missing
 --uninstall      remove this command and its Docker image'
 data=$(dirname "$(realpath "$0")")
 name=spyc-prototype
@@ -14,6 +15,9 @@ fail() {
     echo "spyc: $1" >&2
     exit 1
 }
+
+[[ $data == */share/$name ]] || fail 'this is the command that install.sh installs. Run install.sh first'
+image=$name:$(< "$data/version")
 
 need_docker() {
     local error
@@ -30,9 +34,9 @@ $container" ;;
 }
 
 remove_images() { # all of them, except the one given
-    local image
-    for image in $(docker image ls --format '{{.Repository}}:{{.Tag}}' "$name"); do
-        [[ $image == "${1-}" ]] || docker image rm "$image" > /dev/null || echo "spyc: $image was not removed" >&2
+    local old
+    for old in $(docker image ls --format '{{.Repository}}:{{.Tag}}' "$name"); do
+        [[ $old == "${1-}" ]] || docker image rm "$old" > /dev/null || echo "spyc: $old was not removed" >&2
     done
 }
 
@@ -48,8 +52,16 @@ copy_certificates() {
     done
 }
 
+build_image() { # if it is missing
+    docker image inspect "$image" > /dev/null 2>&1 && return
+    need_docker
+    echo 'spyc: building the Docker image. This takes a few minutes, and happens once for each version of SPyC' >&2
+    copy_certificates
+    docker build -t "$image" "$data/image" >&2 || fail 'the build failed. The reason is above'
+    remove_images "$image"
+}
+
 uninstall() {
-    [[ $data == */share/$name ]] || fail 'this is not an installed command'
     if command -v docker > /dev/null; then
         need_docker
         remove_images
@@ -72,6 +84,7 @@ commands=()
 options=(-i --rm -u "$(id -u):$(id -g)")
 case ${1-} in
     '' | -h | --help) echo "$usage"; exit ;;
+    --build) build_image; exit ;;
     --uninstall) uninstall; exit ;;
     --commands)
         [[ -f ${2-} ]] || fail "no such file: ${2-}"
@@ -95,14 +108,7 @@ mount "$here"
 shift
 [[ -t 0 && -t 1 ]] && options+=(-t)
 
-image=$name:$(< "$data/version")
-if ! docker image inspect "$image" > /dev/null 2>&1; then
-    need_docker
-    echo 'spyc: building the Docker image. This takes a few minutes, and happens once for each version of SPyC' >&2
-    copy_certificates
-    docker build -t "$image" "$data/image" >&2 || fail 'the build failed. The reason is above'
-    remove_images "$image"
-fi
+build_image
 status=0
 docker run "${options[@]}" -w "$here" "$image" "${commands[@]}" "$script" "$@" || status=$?
 [[ $status != 125 ]] || fail "Docker could not start SPyC. The reason is above

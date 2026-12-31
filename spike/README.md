@@ -17,17 +17,17 @@ spyc/spike/install.sh
 In a clone that you already have, run `git switch claude/spike-mvp && git pull`, then `spike/install.sh`. If you set the
 `spyc` alias that this README used to give, run `unalias spyc` too, or open a new terminal.
 
-This installs a `spyc` command in `~/.local/bin`, without sudo. If you cannot write there, give another directory:
-`spike/install.sh DIRECTORY`. Run it on the machine itself and not inside a container, because Docker has to see the same
-files as your terminal. Then, from any directory:
+This installs a `spyc` command in `~/.local/bin`, without sudo, and builds the image. If you cannot write there, give
+another directory: `spike/install.sh DIRECTORY`. Run it on the machine itself and not inside a container, because Docker
+has to see the same files as your terminal. Then, from any directory:
 
 ```bash
 spyc ~/project/my_script.py its arguments
 ```
 
-The first run builds the image. The build trusts the certificates that your machine trusts, so on a network that
-replaces the certificates of sites, add the network's certificate to the machine first. To update, run `git pull` and
-`install.sh` again: the next run builds the new image and removes the old one.
+The build trusts the certificates that your machine trusts, so on a network that replaces the certificates of sites, add
+the network's certificate to the machine first. To update, run `git pull` and `install.sh` again: it builds a new image
+only if something in it has changed, and removes the old one.
 
 `spyc --uninstall` removes the command and the image. Docker also keeps about 450 MB of build cache.
 `docker builder prune` frees it, along with the unused build cache of your other projects.
