@@ -140,7 +140,22 @@ def syscall_name(number: int) -> str:
 
 def static_target(operand: str) -> int | None:
     match = re.match(r'0x([0-9a-f]+)', operand)
-    return int(match[1], 16) if match else None
+    return behind_stub(int(match[1], 16)) if match else None
+
+
+@cache
+def behind_stub(address: int) -> int:
+    """
+    The function of CPython that a call really reaches, or the address as it is.
+
+    An extension module built as a library of its own, such as `math`, calls CPython through a stub: a jump that has
+    a name (`PyFloat_AsDouble@plt`) but no source.
+    """
+    if stub := re.match(r'(\w+)@plt', gdb.execute(f'info symbol {address}', to_string=True)):
+        symbol = gdb.lookup_global_symbol(stub[1])
+        if symbol and symbol.is_function and inside_cpython(symbol.symtab):
+            return int(symbol.value().address)
+    return address
 
 
 def calls_in(address: int) -> list[tuple[int, str]]:
@@ -247,7 +262,7 @@ class Diver:
                     self.outside = frame.pc()
                     return Landing(OUTSIDE, name)
                 if verdict in (LAND, INSIDE):
-                    gdb.execute('stepi', to_string=True)
+                    self._enter(target)
                     if verdict == LAND:
                         self._past_prologue()
                         return Landing(LAND, name)
@@ -256,6 +271,16 @@ class Diver:
         finally:
             for breakpoint, _ in points.values():
                 breakpoint.delete()
+
+    def _enter(self, target: int) -> None:
+        """From a call to the first machine instruction of its function, through a library's stub if there is one."""
+        gdb.execute('stepi', to_string=True)
+        if gdb.newest_frame().pc() != target:
+            entry = gdb.Breakpoint(f'*{target}', internal=True)
+            try:
+                self.process.resume()
+            finally:
+                entry.delete()
 
     def _past_prologue(self) -> None:
         """
