@@ -1,0 +1,89 @@
+#!/bin/bash
+# The spyc command that install.sh installs: runs SPyC in its Docker image, and builds the image when it is missing or old.
+set -euo pipefail
+usage='usage: spyc [--commands FILE] SCRIPT [ARGS...]
+       spyc --uninstall
+
+--commands FILE  run the commands in FILE, print each screen and exit
+--uninstall      remove this command and its Docker image'
+data=$HOME/.local/share/spyc-prototype
+name=spyc-prototype
+
+fail() {
+    echo "spyc: $1" >&2
+    exit 1
+}
+
+need_docker() {
+    local error
+    command -v docker > /dev/null || fail 'Docker is not installed. See https://docs.docker.com/engine/install/'
+    error=$(docker version 2>&1 > /dev/null) && return
+    case $error in
+        *'permission denied'*)
+            fail 'your user may not use Docker. Run: sudo usermod -aG docker "$USER", then log out and in again' ;;
+        *) fail "Docker does not answer. If it is not running, start it: sudo systemctl start docker
+$error" ;;
+    esac
+}
+
+remove_images() { # all of them, except the one given
+    local image
+    for image in $(docker image ls --format '{{.Repository}}:{{.Tag}}' "$name"); do
+        [[ $image == "${1-}" ]] || docker image rm "$image" > /dev/null || echo "spyc: $image was not removed" >&2
+    done
+}
+
+uninstall() {
+    if command -v docker > /dev/null; then
+        need_docker
+        remove_images
+    fi
+    rm -rf "$data" "$HOME/.local/bin/spyc"
+    echo 'Removed the spyc command and its image. To free the build cache of all your projects too: docker builder prune'
+}
+
+# The same path inside as outside, so that the paths the script gets and prints are the real ones.
+mount() {
+    case $1/ in
+        // | /opt/ | /opt/spyc/* | /usr/ | /usr/bin/* | /usr/lib/* | /usr/lib64/* | /usr/sbin/* | /usr/share/* | \
+            /bin/* | /lib/* | /lib64/* | /sbin/* | /etc/* | /proc/* | /sys/* | /dev/*)
+            fail "cannot work in $1, SPyC needs its own files there. Use another directory" ;;
+    esac
+    options+=(--mount "type=bind,\"source=$1\",\"target=$1\"")
+}
+
+commands=()
+options=(-i --rm -u "$(id -u):$(id -g)")
+case ${1-} in
+    '' | -h | --help) echo "$usage"; exit ;;
+    --uninstall) uninstall; exit ;;
+    --commands)
+        [[ -f ${2-} ]] || fail "no such file: ${2-}"
+        options+=(--mount "type=bind,\"source=$(realpath "$2")\",target=/opt/spyc/commands,readonly")
+        commands=(--commands /opt/spyc/commands)
+        shift 2 ;;
+esac
+case ${1-} in
+    '') fail 'no script given' ;;
+    -*) fail "unknown option $1. A script file is all it can run: python -m and python -c are not supported" ;;
+esac
+[[ -f $1 ]] || fail "no such file: $1"
+
+here=$(pwd -P)
+script=$(realpath "$1")
+home=$(dirname "$script")
+mount "$here"
+[[ $home == "$here" ]] || mount "$home"
+# Outside the current directory only the script's real directory is there, not the links that lead to it.
+[[ $(realpath -s "$1") == "${here%/}"/* ]] && script=$1
+shift
+[[ -t 0 && -t 1 ]] && options+=(-t)
+
+image=$name:$(< "$data/version")
+if ! docker image inspect "$image" > /dev/null 2>&1; then
+    need_docker
+    echo 'spyc: building the Docker image. This takes a few minutes, and happens once for each version of SPyC' >&2
+    docker build -t "$image" "$data/image" >&2 || fail 'the build failed. The reason is above'
+    remove_images "$image"
+fi
+exec docker run "${options[@]}" -w "$here" "$image" "${commands[@]}" "$script" "$@"

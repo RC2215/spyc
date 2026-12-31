@@ -10,19 +10,24 @@ The product is written from the specs and the findings, not from this directory.
 You need Docker on x86-64 Linux. The build compiles CPython 3.15.3, which takes a few minutes. The image is about 460 MB.
 
 ```bash
-git switch claude/spike-mvp        # in a clone of this repository
-docker build -t spyc spike
-alias spyc='docker run -it --rm -u "$(id -u):$(id -g)" -v "$PWD:/work" spyc'
+git clone -b claude/spike-mvp https://github.com/rc2215/spyc
+spyc/spike/install.sh
 ```
 
-Docker also keeps about 450 MB of build cache. `docker builder prune` frees it, along with the unused build cache of
-your other projects.
+In a clone that you already have, run `git switch claude/spike-mvp && git pull`, then `spike/install.sh`. If you set the
+`spyc` alias that this README used to give, run `unalias spyc` too, or open a new terminal.
 
-Then, in the directory of any script of yours:
+This installs a `spyc` command in `~/.local/bin`, without sudo. From any directory:
 
 ```bash
-spyc my_script.py its arguments
+spyc ~/project/my_script.py its arguments
 ```
+
+The first run builds the image. To update, run `git pull` and `install.sh` again: the next run builds the new image and
+removes the old one.
+
+`spyc --uninstall` removes the command and the image. Docker also keeps about 450 MB of build cache.
+`docker builder prune` frees it, along with the unused build cache of your other projects.
 
 Without Docker, install the packages of the build stage in the [Dockerfile](Dockerfile), `gdb` and `python3-pygments`,
 then:
@@ -71,6 +76,8 @@ Enter repeats the last command. Ctrl-C stops a script that runs too long. Everyt
 
 ## Limits
 
+- The script sees the files under the current directory and under its own directory. The rest of your files are not in
+  the container, and neither are your environment variables.
 - Python files under the script's directory are yours: SPyC stops in them. Installed packages run without stops, until
   you enter one of their functions with `cdv`.
 - Only the main thread is followed. `python -m` and `python -c` are not supported.
@@ -85,5 +92,6 @@ Enter repeats the last command. Ctrl-C stops a script that runs too long. Everyt
 | Path | What it is |
 |---|---|
 | `cpython/` | What SPyC adds to CPython before building it: a check at each instruction, and line numbers of `bytecodes.c` |
-| `spyc`, `spyc_inside/` | The launcher, and the part that runs inside gdb |
+| `install.sh`, `spyc-host` | The installer, and the `spyc` command that it installs, which runs the image |
+| `spyc`, `spyc_inside/` | The launcher inside the image, and the part that runs inside gdb |
 | `experiments/` | The alternatives that were measured. See [its README](experiments/README.md) |

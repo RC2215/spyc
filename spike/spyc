@@ -74,11 +74,12 @@ def main() -> None:
     source = HOME / 'cpython'
     for needed in (python, source / 'spyc_cases.json', source / 'spyc_tables.json'):
         if not needed.exists():
-            fail(f'{needed} is missing. Run this in the Docker image, or build it first with install.sh')
+            fail(f'{needed} is missing. Run this in the Docker image, or build it first with build.sh')
     if not shutil.which('gdb'):
         fail('gdb is not installed')
 
-    room = Path(tempfile.mkdtemp(prefix='spyc-'))
+    # Not /tmp: it can be a directory of the host, and nothing cleans up there when the container ends.
+    room = Path(tempfile.mkdtemp(prefix='spyc-', dir='/var/tmp'))
     (room / 'output').touch()
     (room / 'live').write_bytes(struct.pack('<bQ', 0, 0))
     os.environ |= {'SPYC_ROOM': str(room), 'SPYC_SCRIPT': script, 'SPYC_SOURCE': str(source.resolve())}
