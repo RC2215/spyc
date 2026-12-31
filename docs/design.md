@@ -322,6 +322,12 @@ Open:
 - **Windows with WSL2:** does SPyC run there, with Docker Engine inside the Linux distribution or with Docker Desktop? v1
   supports neither Windows nor Docker Desktop, but WSL2 is a Linux on x86-64, and people will try it. Not tried yet. What to
   check: the image builds, gdb may trace in the container, the launcher's terminal works, and a script under `/mnt/c` runs.
+- **Colors on a light background:** the prototype draws in the exact colors of the logo, and its yellow `#fdcf44` cannot be
+  read on white (contrast 1.5, where normal text needs 4.5). Proposed: two color sets, the logo's yellow on a dark
+  background and a dark gold such as `#946c00` (4.8 on white) on a light one, turned on with an option such as
+  `spyc --light`, because not every terminal reports its background. The other colors need checking on white too.
+  To decide with it: [the specs](specs/state-and-render.md#colors) use the 16 ANSI colors, which follow the terminal's
+  theme, so exact colors would change them.
 
 Settled in the specs, each with a spike:
 
