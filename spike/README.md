@@ -3,6 +3,8 @@
 A working experiment, not the product. It shows a running Python script at three depths: the Python line, the
 bytecode instructions of that line with the values they work on, and the CPython C code that does the work.
 
+![From the Python line os.getcwd() to its bytecode, its C functions and the system call](demo/demo.gif)
+
 The product is written from the specs and the findings, not from this directory. Nothing outside `spike/` may import it.
 
 ## Install
@@ -42,7 +44,7 @@ SPYC_HOME=~/spyc-home spyc/spike/spyc my_script.py
 
 ## Try this first
 
-`spyc --demo` runs a guided session. Under each screen it says what you see and what to type next. You
+`spyc --demo` runs the session in the picture above. Under each screen it says what you see and what to type next. You
 can also type anything else, and `again` starts over.
 
 The script is `examples/getcwd.py`, which calls `os.getcwd()`, a function that is written in C. These are the steps:
@@ -100,5 +102,5 @@ Enter repeats the last command. Ctrl-C stops a script that runs too long. Everyt
 | `cpython/` | What SPyC adds to CPython before building it: a check at each instruction, and line numbers of `bytecodes.c` |
 | `install.sh`, `spyc-host` | The installer, and the `spyc` command that it installs, which runs the image |
 | `spyc`, `spyc_inside/` | The launcher inside the image, and the part that runs inside gdb |
-| `demo/` | The guide of `spyc --demo` |
+| `demo/` | The guide of `spyc --demo`, and `record.py`, which makes the GIF again from a real run of it |
 | `experiments/` | The alternatives that were measured. See [its README](experiments/README.md) |
