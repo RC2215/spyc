@@ -316,7 +316,13 @@ user's machine.
 
 ## Open Questions
 
-The questions the general design left open are settled in the specs, each with a spike:
+Open:
+
+- **Windows with WSL2:** does SPyC run there, with Docker Engine inside the Linux distribution or with Docker Desktop? v1
+  supports neither Windows nor Docker Desktop, but WSL2 is a Linux on x86-64, and people will try it. Not tried yet. What to
+  check: the image builds, gdb may trace in the container, the launcher's terminal works, and a script under `/mnt/c` runs.
+
+Settled in the specs, each with a spike:
 
 - **Following calls:** the check runs for every frame and stops only in followed code. Generators, callbacks from C and
   exceptions are covered in [tracker.md](specs/tracker.md).
