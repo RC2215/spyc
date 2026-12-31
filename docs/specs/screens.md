@@ -122,7 +122,7 @@ c   longobject.c:3874            _PyCompactLong_Add
 py  loop.py:3                    <module>
 ```
 
-The next `cn` enters `medium_from_stwodigits`. From the bytecode level, `cn` shows the instruction's own C code first, as
+The next `cn` goes on in this function, over the call. `cdv` enters `medium_from_stwodigits`. From the bytecode level, `cn` shows the instruction's own C code first, as
 in the `pyreturn` screen below.
 
 ## pyreturn

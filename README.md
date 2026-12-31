@@ -81,7 +81,7 @@ Zoom in and out with these commands. An empty line repeats the last one.
 | `pynext` | `po` | Run to the next line of the current function, stepping over calls |
 | `pyfinish` | `pf` | Run until the current function returns |
 | `opstep` | `on` | Show the instructions of the line, then run them one at a time |
-| `cstep` | `cn` | Run to the next line of C, inside or below the current instruction |
+| `cstep` | `cn` | Run to the next line of the current C code, over the functions it calls |
 | `cdive` | `cdv` | Enter the function that the line or the instruction calls, in C or in Python. Inside C, go to the next C function |
 | `pyreturn` | `cr` | Finish the C functions and return to the instruction's own C code |
 

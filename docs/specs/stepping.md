@@ -6,7 +6,7 @@ commands, calls stepping, hands the state to the renderer and prints the screen.
 It also turns a `SpycException` raised below it into a
 `gdb.GdbError` with the same message.
 
-Rests on spikes S5 and S11 (cdive), S6 (machine-instruction steps), S10 (the check) and S12 (the program's terminal), see
+Rests on spikes S5, S11 and S13 (cdive and cstep), S6 (entering a function), S10 (the check) and S12 (the program's terminal), see
 [README](README.md#spikes).
 
 ## Session
@@ -118,44 +118,30 @@ Whatever reads a register or the text of a disassembled instruction is in `rc_sp
 ([decision 17](../decisions/0017-processor-code-in-one-module.md)). `stepping.py` calls it by what it does, never by a
 register's name.
 
-`cstep` and `cdive` move by machine instructions (`stepi`), never with gdb's `step`.
+`cstep` moves with gdb's `next`, which stays in the current function. `cdive` moves with breakpoints on call instructions
+([decision 18](../decisions/0018-stepping-inside-c.md), open to change until tasks 17 and 18 start). Neither uses gdb's
+`step`.
 
 *(gdb 15.1, gcc -O0)* gdb's `step` into a function skips its prologue by analysis and puts a temporary breakpoint
 after it. For a function whose body starts with a label that a later `goto` returns to, such as `_Py_dict_lookup`
 (`start:` at `dictobject.c:1335`), gcc places a never-run `nop` (line 1361) right after the prologue, gdb puts the
-breakpoint there, and the process runs to its end. Found in S6 on `STORE_NAME`; `stepi` has no such analysis.
-
-One **C line step**:
-
-1. Remember the newest C frame and its line.
-2. `stepi` until one of these:
-   - The process entered `spyc_instruction`: the instruction is over (see [cstep](#cstep)).
-   - The same C frame is at the start of a line-table entry for another line: the step ends there.
-   - A new C frame was entered. If it has no line information (libc) or its file is under `Include/`, `finish` it and
-     go on. Otherwise `stepi` past its entry line (the opening brace) and end there.
-   - The C frame returned to its caller in the middle of a line: go on until a new line starts in the caller.
-     If the caller is a header frame, `finish` it.
-
-Measured in S6: about 0.4 ms per machine instruction. All of `BINARY_OP_ADD_INT` is 28 C line steps in 0.09 s;
-all of `STORE_NAME`, through the dict lookup, is 125 steps in 0.33 s.
+breakpoint there, and the process runs to its end. Found in S6 on `STORE_NAME`. So after entering a function, `cdive`
+goes to its first line with `stepi`, until the line changes.
 
 ## cstep
 
-Runs to the next C line of the current instruction, or of a C function below it. It works from every level: from the
-`python` and `bytecode` levels it stops at the first C line of the current instruction's own code, in the eval loop,
-so the C of an instruction that calls no C function is seen too. After `cdive` it goes on line by line inside the
-function, and after `pyreturn` in the eval loop.
+Runs to the next line of the current C function. The functions that the line calls run without a stop: `cdive` enters them.
+It works from every level: from the `python` and `bytecode` levels it stops at the first C line of the current instruction's
+own code, in the eval loop, so the C of an instruction that calls no C function is seen too. After `cdive` it goes on line
+by line inside the function, and from the function's end to the line of its caller.
 
-1. [Leave the check](#leaving-the-check).
-2. Take one C line step.
+1. At an instruction start, [leave the check](#leaving-the-check).
+2. `next`.
 3. Look at where it stopped:
-   - It entered `spyc_instruction`: continue. The check stops at the next instruction of a followed frame, at the
-     `bytecode` level, exactly where an `opstep` stops.
-   - The stop is on a scaffolding line ([cases.md](cases.md#c-line-mapping)): go back to 2.
+   - In the check: the instruction is over. The step ends at the `bytecode` level, exactly where an `opstep` stops.
+   - On a scaffolding line ([cases.md](cases.md#c-line-mapping)), or in a function that `cdive` passes through
+     ([below](#other-instructions)): go back to 2.
    - Otherwise the step ends at the `c` level.
-
-Header helpers (`PyStackRef_AsPyObjectBorrow`, `Py_INCREF`) are stepped over because they are one-line casts and
-reference counts; `cdive` still finds a real function they call, such as a deallocator.
 
 ## cdive
 
@@ -222,34 +208,44 @@ on `object_new` (`object` has no `tp_vectorcall`).
 
 ### Other instructions
 
-1. [Leave the check](#leaving-the-check) and record the gdb frame depth.
-2. `stepi` until one of these:
-   - A new C frame appears that is not plumbing (below): `stepi` past its entry line and land there, at the `c` level.
-   - The process entered `spyc_instruction`, as in `cstep`: the instruction ended without a C call to show. Continue to
-     the check's stop and say `f'{opname} calls no C function'`.
-   - 20,000 machine instructions pass (about 8 s): stop where the process is and say
-     `'Stopped after 20000 instructions without a call'`.
-3. A frame is **plumbing**, and stepping goes on through it, when:
-   - its file is under `Include/` (header helpers), or under `clinic/` (argument parsing wrappers), or
-   - its function is in `_PLUMBING`, a `Final[frozenset[str]]` in `stepping.py`. *(3.15)* From S5:
-     `_Py_VectorCallInstrumentation_StackRefSteal`, `_Py_LoadAttr_StackRefSteal`, `check_periodics`,
-     `_Py_LeaveRecursiveCallPy`, `PyObject_Vectorcall`, `_PyObject_VectorcallTstate`,
-     `_PyObjectArray_FromStackRefArray`; and the way back into the interpreter when C calls Python code,
-     `_PyFunction_Vectorcall`, `_PyEval_Vector` and `_PyEval_EvalFrameDefault`. Once Python code runs, the frame
-     check ends the dive at the next script instruction.
-4. The specializer (`_Py_Specialize_*`) is a landing place, not plumbing: watching an instruction specialize is part
-   of what SPyC teaches.
+The calls a function can make are in its machine code. `cdive` puts a temporary breakpoint on each of them and lets the
+process run. At each one it knows, before the call happens, where it goes.
+
+1. At an instruction start, [leave the check](#leaving-the-check).
+2. Put breakpoints on the call instructions of the current function and of its callers up to the eval loop. In the eval
+   loop itself, only on those of the current instruction's own code: *(3.15)* its range comes from
+   `opcode_targets_table`, and the range of the generic form is added, because a specialized form can fall back to it.
+3. Continue. At a breakpoint, read the target of the call and decide:
+
+   | Target | What `cdive` does |
+   |---|---|
+   | **Housekeeping** | Lets it run, at full speed |
+   | **Passed through** | Enters it and adds breakpoints on its own calls |
+   | A function outside CPython, such as the C library's | Lets it run |
+   | Any other function | Lands on its first line, at the `c` level |
+
+4. If the check stops the process first, the instruction ended without a C call to show: say
+   `f'{opname} calls no C function'`.
+5. After 3,000 breakpoint stops, stop where the process is and say `'Stopped after 3000 calls without a landing'`.
+
+All the breakpoints are deleted when the command ends, however it ends.
+
+- **Housekeeping** is a list of names, `_HOUSEKEEPING` in `stepping.py`: the GIL and thread state, locks, memory allocation
+  and deallocation, reference counts, recursion checks, periodic checks, and audit hooks (`PySys_Audit`). A name belongs
+  there only if no builtin does its work in it. The function that a call instruction calls is never skipped, whatever its
+  name. A test checks the list against every C function that Python code can call directly: *(3.15)* 2,385 of them, and the
+  prototype's list skips none.
+- **Passed through** are the functions that only hand the call on: the call dispatchers (`_PyObject_Vectorcall...`,
+  `cfunction_vectorcall_...`, `method_vectorcall_...`), whatever is under `clinic/` or `Include/`, and the way back into the
+  interpreter (`_PyEval_Vector`, `_PyEval_EvalFrameDefault`).
+- **The specializer** (`_Py_Specialize_*`) is a landing place: watching an instruction specialize is part of what SPyC
+  teaches.
 
 From inside a dived function, `cdive` continues the same search from where the process is, so it finds the next
 function in call order, deeper or later.
 
-Verified in S5 with gdb's `step` and again in S6 with `stepi` (0.01 to 0.25 s each): `LOAD_NAME` lands on `_PyEval_LoadName`, `STORE_NAME` on `PyDict_SetItem`,
-`BUILD_LIST` on `_PyList_FromStackRefStealOnSuccess`, `BINARY_OP_MULTIPLY_INT` on `_PyCompactLong_Multiply`,
-`LOAD_ATTR` on `_PyObject_GetAttrStackRef` or `_PyObject_GetMethodStackRef`, `UNPACK_SEQUENCE` on
-`_PyEval_UnpackIterableStackRef`, an unspecialized `FOR_ITER` on `_Py_Specialize_ForIter`, and `IMPORT_NAME` on
-`_PyEval_LazyImportName`. Without the callee rule, a `CALL` lands on the vectorcall dispatcher
-(`cfunction_vectorcall_O`, `method_vectorcall_FASTCALL_KEYWORDS`) after about 425 instructions, which is why
-`CALL` uses the rule above.
+Seen in S13, 4 to 77 ms each: `LOAD_NAME` lands on `_PyEval_LoadName`, `STORE_NAME` on `PyDict_SetItem`,
+`BINARY_OP_ADD_INT` on `_PyCompactLong_Add`, and `list(range(100000))` on `list_vectorcall`.
 
 ## pyreturn
 
@@ -422,23 +418,39 @@ Example: cstep inside a dived function
   Given: tests/scripts/loop.py, at BINARY_OP_ADD_INT, after cdive to longobject.c:3873
   When: cstep
   Then the stop is longobject.c:3874 in _PyCompactLong_Add, at the c level
-  When: cstep
-  Then the newest frame is medium_from_stwodigits
+  When: cstep twice
+  Then the stop is bytecodes.c:681, back in _BINARY_OP_ADD_INT
+```
+
+```
+Example: cdive from function to function
+  Given: tests/scripts/loop.py, third iteration, at BINARY_OP_ADD_INT
+  When: cdive 4 times
+  Then the first three land on _PyCompactLong_Add, medium_from_stwodigits and get_small_int
+  And the fourth is at STORE_NAME, with the message "BINARY_OP_ADD_INT calls no C function"
+```
+
+```
+Example: cdive passes over housekeeping
+  Given: 1 import os / 2 path = os.getcwd(), stopped by pystep at line 2
+  When: cdive 3 times
+  Then the landings are os_getcwd_impl, posix_getcwd and PyUnicode_DecodeFSDefault
 ```
 
 ```
 Example: cstep to the end of an instruction
   Given: tests/scripts/loop.py, third iteration, at STORE_NAME total
   When: cstep until the level is bytecode
-  Then every c-level stop is on a mapped line of STORE_NAME or inside a C function below it, never on an assert
+  Then every c-level stop is on a mapped line of STORE_NAME in bytecodes.c, never on an assert
   And the last stop is at JUMP_BACKWARD_NO_JIT, exactly where opstep would stop
 ```
 
 ```
 Example: a function gdb's step runs away in
   Given: tests/scripts/loop.py, at STORE_NAME total
-  When: cstep until the level is bytecode
-  Then one of the c-level stops is _Py_dict_lookup at dictobject.c:1336, and the process is still running
+  When: cdive 6 times
+  Then the landings are PyDict_SetItem, _PyDict_SetItem_Take2, setitem_take2_lock_held,
+    setitem_take2_lock_held_known_hash, insertdict and _Py_dict_lookup, the last at dictobject.c:1336
 ```
 
 ```

@@ -69,7 +69,7 @@ A session starts at the first line of the code. The user steps from there and zo
 | `pynext` | `po` | Python line | Run to the next line of the current function, stepping over calls |
 | `pyfinish` | `pf` | Python line | Run until the current function returns |
 | `opstep` | `on` | Bytecode instruction | Show the line's instructions, then run them one at a time |
-| `cstep` | `cn` | C line | Run to the next line of C, inside or below the current instruction |
+| `cstep` | `cn` | C line | Run to the next line of the current C code, over the functions it calls |
 | `cdive` | `cdv` | Called function | Enter the function that the line or the instruction calls, in C or in Python. Inside C, go to the next C function |
 | `pyreturn` | `cr` | C line | Finish the C functions and return to the instruction's own C code in the eval loop |
 
@@ -194,16 +194,15 @@ are the same as in a CPython without the check: 7 of 7 scripts gave the same seq
 `rc_spyc/gdb/stepping.py`. The commands of the zoom levels, built on the tracker.
 
 - `pystep`, `pynext` and `pyfinish` each set a mode of the check, so whatever they pass over runs without stops.
-- `cstep` moves one C line, inside the current instruction or below it. It steps by machine instructions, because gdb's
-  own `step` can run away in functions that start with a label (`_Py_dict_lookup`), and passes over the generated
-  scaffolding, the lines that compile to nothing and the inline helpers of the headers.
+- `cstep` moves one line in the current C code, the instruction's own or a function's, and runs the calls on the way. It
+  passes over the generated scaffolding and the lines that compile to nothing.
 - `cdive` on a Python line runs to its first call and enters the called function, found from the callable on the value
   stack: the C function that does the work, past the conversion of its arguments, or the first instruction of a Python
-  function, from the script or from a library. For other instructions it steps by machine instructions until a new C frame
-  appears below the eval loop, and lands there. It steps over helpers that are plumbing, such as `check_periodics`. It
-  lands in the specializer (`_Py_Specialize_*`), because watching specialization is part of what SPyC teaches. The
-  plumbing list lives in one place and is covered by integration tests.
-  Measured: 0.01 to 0.25 s per dive. Details in [stepping.md](specs/stepping.md).
+  function, from the script or from a library. Inside C and for other instructions it goes to the next function that
+  the code calls, found from the calls in its machine code, and passes over housekeeping: the GIL, locks, memory and
+  reference counts. It lands in the specializer (`_Py_Specialize_*`), because watching specialization is part of what SPyC
+  teaches. The housekeeping list lives in one place and is covered by integration tests.
+  Measured: 4 to 77 ms per dive. Details in [stepping.md](specs/stepping.md).
 - `pyreturn` finishes C frames until the eval loop is back on top.
 - Errors raise `gdb.GdbError` with a short message.
 
@@ -351,3 +350,4 @@ considered and its consequences. A decision changes only through a change to its
 | 15 | [Start from the call](decisions/0015-start-from-the-call.md) |
 | 16 | [Show the program's output in SPyC's screen, through a terminal of its own](decisions/0016-one-screen-with-its-own-terminal.md) |
 | 17 | [Support x86-64 only, with its code in one module](decisions/0017-processor-code-in-one-module.md) |
+| 18 | [Step over calls in C, and dive by the calls of the current function](decisions/0018-stepping-inside-c.md) (proposed) |

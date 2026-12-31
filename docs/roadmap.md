@@ -39,8 +39,8 @@ Goal: the rest of v1's commands, and a program that prints and reads input.
 |---|---|---|---|---|
 | 15 | `claude/program-terminal` | The program's pty, its output live and in the Output pane, `input()` and Ctrl-C | [packaging: the program's terminal](specs/packaging.md#the-programs-terminal), [state-and-render: Output](specs/state-and-render.md#output) | M |
 | 16 | `claude/pynext-pyfinish` | `pynext` and `pyfinish` | [stepping: pynext, pyfinish](specs/stepping.md#pynext) | S |
-| 17 | `claude/cstep` | The C line step, `cstep`, and dim lines in the C pane | [stepping: C line steps, cstep](specs/stepping.md#c-line-steps), [screens: cstep](specs/screens.md#cstep) | M |
-| 18 | `claude/cdive-instructions` | `cdive` on other instructions and inside C functions, the plumbing list, the step limit | [stepping: other instructions](specs/stepping.md#other-instructions) | M |
+| 17 | `claude/cstep` | `cstep`, over the calls of a line ([decision 18](decisions/0018-stepping-inside-c.md), confirm it first), and dim lines in the C pane | [stepping: C line steps, cstep](specs/stepping.md#c-line-steps), [screens: cstep](specs/screens.md#cstep) | M |
+| 18 | `claude/cdive-instructions` | `cdive` on other instructions and inside C functions (decision 18, confirm it first), the housekeeping list and its check, the stop limit | [stepping: other instructions](specs/stepping.md#other-instructions) | M |
 | 19 | `claude/pyreturn` | `pyreturn` | [stepping: pyreturn](specs/stepping.md#pyreturn), [screens: pyreturn](specs/screens.md#pyreturn) | S |
 | 20 | `claude/gdb-commands` | A redraw after gdb's own commands that move the process | [stepping: commands](specs/stepping.md#commands) | S |
 | 21 | `claude/run-code-option` | `spyc run -c CODE` | [packaging: launcher](specs/packaging.md#launcher) | S |
