@@ -32,14 +32,14 @@ flowchart TB
         check["spyc_hook.c<br/>the check"]
     end
 
-    screen(["SPyC's tmux pane"])
-    program(["the program's tmux pane"])
+    screen(["the user's terminal"])
+    program[("the program's pty<br/>held by cli.py")]
 
     cli --> cache
     cache -- "runs" --> gen
     gen -- "writes" --> meta
     cli -- "writes" --> session
-    cli -- "opens tmux, runs gdb" --> init
+    cli -- "runs gdb" --> init
     init -- "reads" --> session
     init -- "registers" --> commands
     cases -- "loads" --> meta
@@ -59,12 +59,14 @@ flowchart TB
     explain -- "texts" --> render
     render -- "text" --> commands
     commands -- "prints" --> screen
+    program -- "output, live while running" --> screen
+    program -- "Output pane" --> state
 ```
 
 ## The flow of one command
 
 1. **Launcher.** `spyc run` finds or generates the bytecode metadata with the target CPython, writes
-   `session.json`, and opens a tmux window with gdb in one pane and the program's terminal in the other.
+   `session.json`, and starts gdb. It keeps running beside gdb and holds the program's terminal.
 2. **Setup.** `rc_spyc.gdb.main()` loads the metadata into `Cases`, starts the tracker, and registers the
    commands.
 3. **Step.** A command such as `opstep` calls the `Session` in `stepping.py`, which moves the process with the

@@ -6,26 +6,22 @@ commands, calls stepping, hands the state to the renderer and prints the screen.
 It also turns a `SpycException` raised below it into a
 `gdb.GdbError` with the same message.
 
-Rests on spikes S5 and S11 (cdive), S6 (machine-instruction steps), S9 (the program's pane) and S10 (the check), see
+Rests on spikes S5 and S11 (cdive), S6 (machine-instruction steps), S10 (the check) and S12 (the program's terminal), see
 [README](README.md#spikes).
 
 ## Session
 
 ### Start
 
-1. The launcher opens a tmux window with two panes and starts gdb in the left or upper one, SPyC's pane, with the debug
-   CPython, the script and its arguments, and loads `rc_spyc.gdb` ([packaging.md](packaging.md#spyc-run)).
-2. The other pane is the program's. SPyC asks tmux for its terminal (`#{pane_tty}`) and passes it to gdb's
-   `set inferior-tty`, so the script prints and reads `input()` there, as in any terminal. gdb writes one warning
-   there, that it cannot set the controlling terminal: SPyC clears the pane at the stop of step 3, before any line of
-   the script has run.
-3. `Tracker.start()` runs to the first line of the script, and the first screen is drawn at the `python` level. If the script
-   never starts, for example because of a syntax error, the first screen is the exit screen, and the error is in the
-   program's pane.
+1. The launcher starts gdb with the debug CPython, the script and its arguments, and loads `rc_spyc.gdb`
+   ([packaging.md](packaging.md#spyc-run)).
+2. The program gets a terminal of its own ([packaging.md](packaging.md#the-programs-terminal)): `set inferior-tty`.
+3. `Tracker.start()` runs to the first line of the script, and the first screen is drawn at the `python` level. If the
+   script never starts, for example because of a syntax error, the first screen is the exit screen, with the error in the
+   Output pane.
 
-While a command runs, the program may wait in `input()`: the user moves to the program's pane (`Ctrl-b` and an arrow
-key), types there, and the command goes on. Ctrl-C in SPyC's pane stops the command; in the program's pane it does
-nothing. `quit` ends the program and closes both panes.
+While a command runs, the program may wait in `input()`. Its question is on the screen: the user types the answer and Enter,
+and the command goes on. Ctrl-C stops the command. `quit` ends the program.
 
 ### Levels
 
@@ -62,13 +58,13 @@ The state carries the level of the last command. The level chooses the panes
 
 ### Scripted sessions
 
-`--commands FILE` runs one command per line, prints each screen without clearing it, and exits. It opens no tmux window.
+`--commands FILE` runs one command per line, prints each screen without clearing it, and exits.
 
 - Blank lines and lines starting with `#` are skipped; a blank line does not repeat.
 - Each screen is preceded by a line `(spyc) COMMAND`, so the output reads like a session.
-- The script writes to SPyC's own standard output, so what it prints comes out between the screens, in order: it runs
-  with `python -u`. Its standard input is empty, so `input()` raises `EOFError`. gdb takes the redirection only in
-  `set args`, not in `run`, which drops the arguments (checked on gdb 15.1).
+- What the script prints is in the Output pane of each screen, as in a session. Its standard input is `/dev/null`, so
+  `input()` raises `EOFError`. gdb takes the redirection only in `set args`, not in `run`, which drops the arguments
+  (checked on gdb 15.1).
 - If a command fails, its error is printed and SPyC exits with status 1.
 - So that two runs print the same text: object addresses are shown as `0x…`, the script runs with
   `PYTHONHASHSEED=0` unless the user set it (set and dict-of-str order), and gdb's own messages are off
@@ -479,21 +475,21 @@ Example: gdb's continue still works
 
 ```
 Example: program output in a scripted session
-  Given: steps.txt with "pn" twice, and a script "print('a')" / "print('b')", with the output piped
+  Given: steps.txt with "pn" twice, and a script "print('a')" / "print('b')"
   When: spyc run --commands steps.txt SCRIPT
-  Then "a" is printed after the first screen and before the second, and "b" after the second
+  Then the first screen has no Output pane, the second shows "a", and the exit screen shows "a" and "b"
 ```
 
 ```
-Example: input() in the program's pane
-  Given: 1 name = input('name? ') / 2 print(name), in the tmux window
-  When: pystep, then "Ada" and Enter typed in the program's pane
-  Then the stop is line 2, and SPyC's pane holds neither "name?" nor "Ada"
+Example: input()
+  Given: 1 name = input('name? ') / 2 print(name), in a terminal
+  When: pystep, then, once "name? " is shown, "Ada" and Enter
+  Then the stop is line 2, and name is 'Ada'
 ```
 
 ```
 Example: Ctrl-C while a command runs
-  Given: 1 while True: / 2     pass, in the tmux window, stopped at line 1
-  When: pyfinish, then Ctrl-C in SPyC's pane
-  Then the command stops, the screen shows line 1 or 2, and both panes are open
+  Given: 1 while True: / 2     pass, in a terminal, stopped at line 1
+  When: pyfinish, then Ctrl-C
+  Then the command stops, the screen shows line 1 or 2, and the prompt is back
 ```

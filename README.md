@@ -70,8 +70,8 @@ spyc run -c "print(sum([1, 2, 3]))"
 
 The code runs from a temporary file: `sys.argv[0]` and tracebacks show that file's path, not `-c` or `<string>`.
 
-The terminal splits in two. SPyC stops at the first line and waits at the `(spyc)` prompt in its own pane. The script
-prints and reads `input()` in the other one: press `Ctrl-b` and an arrow key to move between them.
+SPyC stops at the first line and waits at the `(spyc)` prompt. What the script prints is in the Output pane. When it waits
+in `input()`, type the answer and press Enter.
 
 Zoom in and out with these commands. An empty line repeats the last one.
 
@@ -96,14 +96,15 @@ Each level shows its own panes. C code appears only when you ask for it, with `c
 | Value stack | The interpreter's value stack, each value named as the instruction names it | From `opstep` |
 | C | The C line that runs now, in the instruction's own code or in a C function below it | After `cstep` or `cdive` |
 | Call stack | The current C function and the Python frames | Always |
+| Output | The last lines the script printed | Once it has printed |
 
 ## Troubleshooting
 
 | Problem | What to do |
 |---|---|
 | `gdb cannot trace the program: in Docker, add --cap-add=SYS_PTRACE` | Run the image with `--cap-add=SYS_PTRACE`, as the alias does |
-| The first screen is the exit screen | The script did not start, for example because of a syntax error. The script's pane shows the error |
-| A command runs for a long time | The script may be waiting for input in its own pane. Otherwise press Ctrl-C in SPyC's pane: the command stops and the screen shows where the script is |
+| The first screen is the exit screen | The script did not start, for example because of a syntax error. The Output pane shows the error |
+| A command runs for a long time | The script may be waiting for input: type it and press Enter. Otherwise press Ctrl-C: the command stops and the screen shows where the script is |
 | Files the script writes belong to another user | They are written as uid 1000. Add `--user "$(id -u):$(id -g)"` to the alias |
 
 ## License

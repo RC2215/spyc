@@ -80,10 +80,10 @@ and `cd`. gdb's own `continue` stays: SPyC resumes the process with it.
 
 ### Screen
 
-The terminal is a tmux window with two panes. SPyC's screen and its `(spyc)` prompt are in one; the program has the other
-to itself, where it prints and reads `input()`, so the two never mix.
+There is one screen, with the `(spyc)` prompt under it. The program runs on a terminal of its own that SPyC holds: what it
+prints is shown in the Output pane, and while a command runs, live. When it waits in `input()`, the user types the answer.
 
-Each step clears SPyC's pane and redraws one screen. What it shows follows the level the user is at:
+Each step clears the screen and redraws it. What it shows follows the level the user is at:
 
 | Pane | Shows | Levels |
 |---|---|---|
@@ -92,6 +92,7 @@ Each step clears SPyC's pane and redraws one screen. What it shows follows the l
 | C | The C line that runs now: the instruction's own C code from `Python/bytecodes.c`, or the C function below it | C |
 | Value stack | The interpreter's value stack, labeled with the names of the instruction's stack effect | bytecode, C |
 | Call stack | The current C function and the Python frames | all |
+| Output | The last lines the program printed, once it has printed | all |
 
 C code appears only when the user asks for it, with `cstep` or `cdive`: a reader who knows no C meets the bytecode first.
 
@@ -109,7 +110,7 @@ C code appears only when the user asks for it, with `cstep` or `cdive`: a reader
 ### Scripted sessions
 
 `spyc run --commands FILE SCRIPT` runs the commands in the file, prints each screen without clearing,
-and exits. It opens no tmux window: what the program prints comes out between the screens. It makes every session
+and exits. It makes every session
 reproducible, for tests and for checking a change without a terminal.
 
 ## Architecture
@@ -119,21 +120,21 @@ SPyC runs in one gdb process. It adds its commands to gdb's own console and draw
 
 ```
  launcher (Python 3.12)                 gdb's embedded Python                debug CPython
-┌──────────────────────────┐  tmux  ┌──────────────────────────────┐ ptrace ┌──────────────────┐
+┌──────────────────────────┐  runs  ┌──────────────────────────────┐ ptrace ┌──────────────────┐
 │ rc_spyc.cli               │──────►│ rc_spyc.gdb                   │◄──────►│ the user's script │
 │  run                      │       │  commands ─ stepping          │        │ + SPyC's check    │
 └──────────────────────────┘        │  tracker ─ frames ─ cases     │        └────────┬─────────┘
                                     │  state ─ render ─ explain     │                 │ prints, reads
                                     └──────────────────────────────┘        ┌────────┴─────────┐
-                                                                            │ the program's pane│
+                                                                            │ the program's pty │
                                                                             └──────────────────┘
 ```
 
-- **Launcher** (`rc_spyc/cli.py`) opens the tmux window and starts gdb in it, with CPython's `libpython.py` and the
-  gdb side loaded.
+- **Launcher** (`rc_spyc/cli.py`) starts gdb, with CPython's `libpython.py` and the gdb side loaded. It holds
+  the program's terminal, and carries what is printed and typed.
 - **gdb side** (`rc_spyc/gdb/`) runs in gdb's embedded Python. It tracks the interpreter, builds the state,
   and draws it.
-- **The debugged CPython** runs the user's script directly, on the terminal of its own pane. The check compiled into it
+- **The debugged CPython** runs the user's script directly, on a terminal of its own. The check compiled into it
   is the only part of SPyC there.
 
 ### State and rendering
@@ -173,7 +174,7 @@ are the same as in a CPython without the check: 7 of 7 scripts gave the same seq
 
 `Dockerfile` at the repository root, built by the user.
 
-- Base `ubuntu:24.04`, for gdb 15, Python 3.12 inside gdb, tmux and `python3-pygments`.
+- Base `ubuntu:24.04`, for gdb 15, Python 3.12 inside gdb, and `python3-pygments`.
 - CPython at the exact supported tag, configured with `-O0 -g3` and built with gcc, so the eval loop uses computed
   gotos and every C line is steppable. The JIT stays off.
 - The CPython source is prepared before the build: the check, and `#line` directives that lead gdb to `bytecodes.c`
@@ -265,7 +266,7 @@ are tried on real scripts early. See [the roadmap](roadmap.md).
 - Linux on x86_64, in the Docker image only. The latest stable CPython only: 3.15.3 today.
 - `spyc run` of a single file or of `-c CODE`, with arguments, and `--commands`.
 - `pystep`, `pynext`, `pyfinish`, `opstep`, `cstep`, `cdive` and `pyreturn`, with the screen described above.
-- The program in its own tmux pane, `input()` included.
+- The program's output in SPyC's screen, `input()` included.
 - The explanations of what the corpus reaches, with their checks. The coverage check is a report, not a gate.
 - The Dockerfile.
 
@@ -323,8 +324,8 @@ The questions the general design left open are settled in the specs, each with a
 - **The cases metadata:** CPython's own `Tools/cases_generator`, run by the target interpreter and cached.
   See [cases.md](specs/cases.md).
 - **The opcode table inside gdb:** from that metadata, including the target's `dis` tables.
-- **The program's own pane:** gdb's `inferior-tty`, set to the tmux pane's terminal (S9).
-  See [stepping.md](specs/stepping.md#start).
+- **The program's terminal:** gdb's `inferior-tty`, set to a pty that the launcher holds (S12).
+  See [packaging.md](specs/packaging.md#the-programs-terminal).
 
 ## Decisions
 
@@ -348,3 +349,4 @@ considered and its consequences. A decision changes only through a change to its
 | 13 | [Step from the first line, show C on demand, give the program its own pane](decisions/0013-step-only.md) |
 | 14 | [Build a check into CPython](decisions/0014-check-inside-cpython.md) |
 | 15 | [Start from the call](decisions/0015-start-from-the-call.md) |
+| 16 | [Show the program's output in SPyC's screen, through a terminal of its own](decisions/0016-one-screen-with-its-own-terminal.md) |

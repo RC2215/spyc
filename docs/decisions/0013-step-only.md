@@ -1,6 +1,6 @@
 # 13. Step from the first line, show C on demand, give the program its own pane
 
-Status: accepted.
+Status: accepted. Its tmux pane is replaced by [0016](0016-one-screen-with-its-own-terminal.md).
 
 ## Context
 

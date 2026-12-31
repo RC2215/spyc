@@ -84,6 +84,7 @@ class DebuggerState:
     value_stack: tuple[StackValue, ...]
     c_location: CLocation | None
     call_stack: tuple[StackEntry, ...]
+    output: tuple[str, ...] # the last lines the program printed
     message: str | None     # a note on how the step ended, e.g. 'LOAD_SMALL_INT calls no C function'
     exit_status: int | None # set once the program has exited
 ```
@@ -99,6 +100,7 @@ class DebuggerState:
 | C | | | yes |
 | Value stack | | yes | yes |
 | Call stack | yes | yes | yes |
+| Output | yes | yes | yes |
 
 Under the Bytecode, C and Value stack panes comes an explanation, in at most two dim lines
 ([explanations.md](explanations.md)): of the current instruction, of the C function or micro-op, and of the first
@@ -147,21 +149,25 @@ Title `Call stack (Python + C)`. The current C function, then the Python frames,
 ([frames.md](frames.md#call-stack)): `py` or `c`, `file:line`, the function.
 At most 8 rows, then `... N more`.
 
+### Output
+
+Title `Output`. The last lines the program printed, at most 6, cut to the width, without terminal control sequences. The
+pane is left out until the program prints. At the exit screen it is the only pane, with at most 40 lines.
+
 ### Footer
 
-The message, if any, then at exit `The program exited with status N`. At the exit there are no panes.
-The prompt is gdb's own, set to `(spyc) `.
+The message, if any, then at exit `The program exited with status N`. The prompt is gdb's own, set to `(spyc) `.
 
 ## Layout
 
-- The width is that of SPyC's tmux pane (`shutil.get_terminal_size()`); `--commands` uses 100. Every line is cut to the
+- The width is that of the terminal (`shutil.get_terminal_size()`); `--commands` uses 100. Every line is cut to the
   width, ending in `…`; an explanation is wrapped to two lines first.
 - Panes stack in the order of the table above, with one blank line between them.
-- The height is that of SPyC's tmux pane, counting the blank line and the prompt under the screen. When a screen is
+- The height is that of the terminal, counting the blank line and the prompt under the screen. When a screen is
   taller, the C window shrinks first, one line at a time, from 15 lines to 5, then the Bytecode window from 12 rows to
-  5. Both stay around the current line, and no pane is dropped. If the screen still does not fit, it is replaced by
-  `This screen needs N rows and the pane has M: make the terminal taller`, where `N` is the height with the smallest
-  windows, and the session goes on. `--commands` has no pane and always draws full windows.
+  5, then the Output pane from 6 lines to 2. The windows stay around the current line, and no pane is dropped. If the screen still does not fit, it is replaced by
+  `This screen needs N rows and the terminal has M: make the terminal taller`, where `N` is the height with the smallest
+  windows, and the session goes on. `--commands` has no height and always draws full windows.
 - Each step clears the screen (`\x1b[H\x1b[2J`) on a terminal. `--commands` never clears.
 
 ## Colors
@@ -244,12 +250,12 @@ Example: dim lines
 ```
 
 ```
-Example: a short pane
+Example: a short terminal
   Given: the state after cdive into print(), which needs more than 34 rows with full windows
   When: render at height 34
   Then the screen has 34 rows with the prompt, 9 of them C lines around the current one, and every pane is there
   When: render at height 24
-  Then the screen is "This screen needs 30 rows and the pane has 24: make the terminal taller"
+  Then the screen is "This screen needs 30 rows and the terminal has 24: make the terminal taller"
 ```
 
 ```

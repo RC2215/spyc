@@ -165,7 +165,7 @@ py  loop.py:3                    <module>
 ## Changes from the mock-ups
 
 - The call stack lists the current C function above the Python frames, as [frames.md](frames.md#call-stack) specifies.
-- The C pane appears only after `cstep` or `cdive`, and the program's output is in its own tmux pane.
+- The C pane appears only after `cstep` or `cdive`, and the program's output is in the Output pane, once it has printed.
 - `JUMP_BACKWARD` is `JUMP_BACKWARD_NO_JIT` in a build without the JIT, and its target shows the target's current
   name, `FOR_ITER_RANGE`.
 - Explanation texts above are placeholders; the real ones come from [explanations.md](explanations.md).

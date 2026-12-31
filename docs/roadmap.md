@@ -37,7 +37,7 @@ Goal: the rest of v1's commands, and a program that prints and reads input.
 
 | # | Branch | Task | Specs | Size |
 |---|---|---|---|---|
-| 15 | `claude/program-pane` | The program's own terminal, `input()` and Ctrl-C | [packaging: the tmux window](specs/packaging.md#the-tmux-window), [stepping: start](specs/stepping.md#start) | M |
+| 15 | `claude/program-terminal` | The program's pty, its output live and in the Output pane, `input()` and Ctrl-C | [packaging: the program's terminal](specs/packaging.md#the-programs-terminal), [state-and-render: Output](specs/state-and-render.md#output) | M |
 | 16 | `claude/pynext-pyfinish` | `pynext` and `pyfinish` | [stepping: pynext, pyfinish](specs/stepping.md#pynext) | S |
 | 17 | `claude/cstep` | The C line step, `cstep`, and dim lines in the C pane | [stepping: C line steps, cstep](specs/stepping.md#c-line-steps), [screens: cstep](specs/screens.md#cstep) | M |
 | 18 | `claude/cdive-instructions` | `cdive` on other instructions and inside C functions, the plumbing list, the step limit | [stepping: other instructions](specs/stepping.md#other-instructions) | M |

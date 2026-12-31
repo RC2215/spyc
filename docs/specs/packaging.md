@@ -45,24 +45,32 @@ The debug CPython and its source tree come from `SPYC_PYTHON` and `SPYC_CPYTHON_
    installed package, so gdb's own Python imports the same files without seeing the rest of the launcher's
    site-packages. The gdb side sets the script and its arguments with `set args`, quoted with `shlex.join`. It uses only
    the stdlib, `gdb`, `libpython.py` and, if gdb's Python has it, Pygments.
-5. With `--commands`, run gdb and return its exit status. Otherwise run it in tmux, as below, and return 0 when the
-   window closes.
+5. Run gdb beside the program's terminal, as below. With `--commands`, return gdb's exit status, otherwise 0.
 
-A `SpycException` becomes `spyc: MESSAGE` on stderr and exit status 2, before tmux opens. A failure of the gdb side
-to start the session (no permission to trace, a CPython without the check) closes the window, and the launcher prints its
+A `SpycException` becomes `spyc: MESSAGE` on stderr and exit status 2, before gdb starts. A failure of the gdb side
+to start the session (no permission to trace, a CPython without the check) ends gdb, and the launcher prints its
 message the same way, from a file in the session's directory.
 
-### The tmux window
+### The program's terminal
 
-- One tmux server per session, on its own socket in the session's directory and with no user configuration (`-f
-  /dev/null`), the status bar off.
-- From 161 columns, SPyC's pane is on the left, 100 columns wide, and the program's pane takes the rest. In a narrower
-  terminal the program's pane is below, 8 rows high.
-- The program's pane holds a placeholder that keeps it open, `sh -c "trap '' INT QUIT TSTP; exec sleep infinity"`. It
-  ignores Ctrl-C, or the pane would close under the program (checked in S9).
-- When gdb exits, its command ends the tmux server, and with it the window.
-- Without a terminal on standard input and output, and without `--commands`, `spyc run` stops with
-  `SpycException('spyc run needs a terminal: use docker run -it, or --commands FILE')`.
+The launcher opens a pty and gives its name to the gdb side in `session.json`. gdb gets it with `set inferior-tty`, so the
+program's standard streams are a terminal (S12). The launcher starts gdb on the user's own terminal, then stays and carries
+the bytes until gdb exits:
+
+- **Output:** everything that arrives from the pty is appended to the file `output` in the session's directory, which the
+  Output pane shows. While the program runs, it is also written to the user's terminal at once, so a long command shows
+  its output, and a question from `input()` is seen.
+- **Input:** while the program runs, what the user types is sent to the pty. Otherwise the launcher does not read the
+  keyboard: it belongs to gdb's prompt. The pty does not echo, because the user's terminal already does.
+- **When the program runs:** the gdb side says so over a Unix socket in the session's directory, before it lets the
+  process run and after it stopped. The launcher answers each message. After a stop it first reads what is left in the
+  pty, so a screen never misses output that was printed before it.
+- **Ctrl-C:** the launcher ignores it, and gdb, on the same terminal, stops the program.
+- **Size:** the pty has the size of the user's terminal, set at the start and on `SIGWINCH`.
+
+With `--commands` it is the same, but nothing is written live and the keyboard is never read.
+Without a terminal on standard input and output, and without `--commands`, `spyc run` stops with
+`SpycException('spyc run needs a terminal: use docker run -it, or --commands FILE')`.
 
 ## Docker image
 
@@ -76,7 +84,7 @@ docker run -it --rm --cap-add=SYS_PTRACE -v "$PWD:/work" spyc run loop.py
 Build steps:
 
 1. `FROM ubuntu:24.04`, pinned by digest.
-2. `apt-get install --no-install-recommends` gdb, tmux, python3-pygments, python3-venv, build-essential, pkg-config, and the
+2. `apt-get install --no-install-recommends` gdb, python3-pygments, python3-venv, build-essential, pkg-config, and the
    `-dev` packages CPython's standard modules need (libffi, libssl, zlib1g, libbz2, liblzma, libsqlite3, libreadline,
    libncurses, uuid), xz-utils, ca-certificates, curl.
 3. Download `Python-3.15.3.tar.xz` from python.org, check it against the SHA-256 pinned in the Dockerfile
@@ -147,7 +155,7 @@ Dockerfile
 
 ## Tests
 
-- **Unit tests** need neither gdb nor the CPython source: the launcher (with fake `gdb` and `tmux` scripts),
+- **Unit tests** need neither gdb nor the CPython source: the launcher (with a fake `gdb` script that prints and reads on the pty),
   the renderer (with hand-built states), `Cases` (with a small metadata fixture written by hand, not copied from
   CPython), the stack effect simulation, and the explanations' schema.
 - **Property-based tests** with Hypothesis cover the pure logic that decodes memory (`_PyStackRef`) and lays out
@@ -185,7 +193,7 @@ table maps SPyC versions to CPython versions.
 ```
 Example: missing file
   When: spyc run lop.py
-  Then stderr is "spyc: No such file: lop.py", the exit status is 2, and no tmux window opened
+  Then stderr is "spyc: No such file: lop.py", the exit status is 2, and gdb was not started
 ```
 
 ```
@@ -205,12 +213,10 @@ Example: the image
 ```
 
 ```
-Example: the window
-  Given: a terminal of 161 columns
-  When: docker run -it --rm --cap-add=SYS_PTRACE -v "$PWD:/work" spyc run tests/scripts/loop.py
-  Then SPyC's pane is 100 columns wide and shows the start screen, and the program's pane is empty
+Example: the end of a session
+  Given: docker run -it --rm --cap-add=SYS_PTRACE -v "$PWD:/work" spyc run tests/scripts/loop.py
   When: quit
-  Then the exit status is 0 and the session's directory is gone
+  Then the exit status is 0, the session's directory is gone, and the terminal echoes again
 ```
 
 ```
