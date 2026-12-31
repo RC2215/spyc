@@ -5,7 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libsqlite3-dev libssl-dev make pkg-config python3 uuid-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY build.sh /build/
+# certificates.crt is optional: the spyc command adds the certificates that the machine trusts. They stay in this stage.
+COPY build.sh certificates.cr[t] /build/
 COPY cpython /build/cpython
 RUN /build/build.sh /opt/spyc
 

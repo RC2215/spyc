@@ -25,8 +25,9 @@ files as your terminal. Then, from any directory:
 spyc ~/project/my_script.py its arguments
 ```
 
-The first run builds the image. To update, run `git pull` and `install.sh` again: the next run builds the new image and
-removes the old one.
+The first run builds the image. The build trusts the certificates that your machine trusts, so on a network that
+replaces the certificates of sites, add the network's certificate to the machine first. To update, run `git pull` and
+`install.sh` again: the next run builds the new image and removes the old one.
 
 `spyc --uninstall` removes the command and the image. Docker also keeps about 450 MB of build cache.
 `docker builder prune` frees it, along with the unused build cache of your other projects.

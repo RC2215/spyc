@@ -6,6 +6,10 @@ version=3.15.3
 home=$(mkdir -p "$1" && cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 
+if [[ -f $here/certificates.crt ]]; then
+    export CURL_CA_BUNDLE=$here/certificates.crt
+fi
+
 mkdir -p "$home/cpython"
 curl -fsSL "https://github.com/python/cpython/archive/refs/tags/v$version.tar.gz" |
     tar -xz --strip-components=1 -C "$home/cpython"
