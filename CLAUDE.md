@@ -102,6 +102,9 @@ reads the interpreter's state and never changes it, allocates or raises. Keep th
 | `cpython/prepare.py` | the image's Python 3.12, before CPython is built | stdlib, CPython's `Tools/cases_generator` |
 | `rc_spyc/gdb/` | gdb's embedded Python, >= 3.10 | stdlib, `gdb`, CPython's `libpython.py`, `rc_spyc.exceptions`, Pygments if installed |
 
+Everything that depends on the processor (register names, disassembly text, system call numbers) is in
+`rc_spyc/gdb/_x86_64.py`, and nowhere else.
+
 Pygments is optional: import it lazily and draw without colors when it is missing.
 Never import `gdb` outside `rc_spyc/gdb/`: the module exists only inside a running gdb. Inside it, only the modules
 that drive the process import `gdb` (`commands.py`, `stepping.py`, `tracker.py`, `frames.py`), and

@@ -142,6 +142,7 @@ rc_spyc/
   gdb/
     __init__.py      main(): sets up the session and the commands; imports gdb only inside main()
     commands.py  stepping.py  tracker.py  frames.py
+    _x86_64.py       all that depends on the processor (decision 17), added by the first task that needs it
     cases.py  state.py  render.py  explain.py  explanations.json   never import gdb
 tests/
   conftest.py

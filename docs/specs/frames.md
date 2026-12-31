@@ -4,7 +4,7 @@
 the Python location, the instructions of the current line, the value stack, the locals and the call stack.
 It only reads memory: it never calls into the debugged interpreter, except `_Py_GetBaseCodeUnit` (below).
 
-Rests on spikes S1 and S3 (see [README](README.md#spikes)).
+Rests on spikes S3, S10 and S11 (see [README](README.md#spikes)).
 
 ## Reading a frame
 

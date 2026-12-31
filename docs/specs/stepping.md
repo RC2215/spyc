@@ -114,6 +114,10 @@ command got there.
 
 ## C line steps
 
+Whatever reads a register or the text of a disassembled instruction is in `rc_spyc/gdb/_x86_64.py`
+([decision 17](../decisions/0017-processor-code-in-one-module.md)). `stepping.py` calls it by what it does, never by a
+register's name.
+
 `cstep` and `cdive` move by machine instructions (`stepi`), never with gdb's `step`.
 
 *(gdb 15.1, gcc -O0)* gdb's `step` into a function skips its prologue by analysis and puts a temporary breakpoint

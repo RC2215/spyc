@@ -98,7 +98,8 @@ C code appears only when the user asks for it, with `cstep` or `cdive`: a reader
 
 - **Layout:** Panes stack vertically.
 - **C pane:** The eval loop runs the generated `Python/generated_cases.c.h`. SPyC steps through it and shows the
-  matching line of the readable `Python/bytecodes.c`, which the build's debug information names, with the current micro-op marked in the instruction's chain
+  matching line of the readable `Python/bytecodes.c`, which the build's debug information names, with the current
+  micro-op marked in the instruction's chain
   (`_GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + ...`). A line with no readable match is shown from
   the generated file in a different color.
 - **Value stack:** Top first, each value with its type, a short repr, and the name the instruction's stack effect gives it
@@ -110,8 +111,7 @@ C code appears only when the user asks for it, with `cstep` or `cdive`: a reader
 ### Scripted sessions
 
 `spyc run --commands FILE SCRIPT` runs the commands in the file, prints each screen without clearing,
-and exits. It makes every session
-reproducible, for tests and for checking a change without a terminal.
+and exits. It makes every session reproducible, for tests and for checking a change without a terminal.
 
 ## Architecture
 
@@ -279,7 +279,7 @@ instruction.
 - Any install outside Docker, and hosted images.
 - A full-screen TUI (Textual or gdb's own TUI). The state and renderer split keeps the door open.
 - Other CPython versions, and a reduced mode without the bytecode level.
-- macOS, Windows, Linux on aarch64, and Docker Desktop on macOS or Windows.
+- macOS, Windows, Linux on aarch64 (its code would be one more module, see decision 17), and Docker Desktop on macOS or Windows.
 - Attaching to a running process, threads, subinterpreters, free-threaded builds.
 - Stepping through the user's other modules by themselves: a module next to the script runs without stops, until `cdive`
   enters one of its functions.
@@ -350,3 +350,4 @@ considered and its consequences. A decision changes only through a change to its
 | 14 | [Build a check into CPython](decisions/0014-check-inside-cpython.md) |
 | 15 | [Start from the call](decisions/0015-start-from-the-call.md) |
 | 16 | [Show the program's output in SPyC's screen, through a terminal of its own](decisions/0016-one-screen-with-its-own-terminal.md) |
+| 17 | [Support x86-64 only, with its code in one module](decisions/0017-processor-code-in-one-module.md) |

@@ -65,7 +65,8 @@ How the check gets into CPython is in [packaging.md](packaging.md#preparing-cpyt
 | `CALL` | The next `CALL`, `CALL_KW` or `CALL_FUNCTION_EX`, specialized forms included, of `spyc_from`, or the next new line if none comes first |
 
 - **A new line** is an instruction whose line differs from that of the previous instruction in the same frame, or the
-  first line after the frame started or went on. `RESUME`, and what comes before it, is never a line.
+  first line after the frame started or went on. `RESUME`, and what comes before it, is never a line, and neither is an
+  instruction without a line, such as an exception handler's entry.
 - A frame's address is used again by the next call. An instruction at or before the code's first traceable one in
   `spyc_from` therefore means that the first call has ended.
 
