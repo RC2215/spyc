@@ -40,7 +40,7 @@ Goal: the rest of v1's commands, and a program that prints and reads input.
 | 15 | `claude/program-terminal` | The program's pty, its output live and in the Output pane, `input()` and Ctrl-C | [packaging: the program's terminal](specs/packaging.md#the-programs-terminal), [state-and-render: Output](specs/state-and-render.md#output) | M |
 | 16 | `claude/pynext-pyfinish` | `pynext` and `pyfinish` | [stepping: pynext, pyfinish](specs/stepping.md#pynext) | S |
 | 17 | `claude/cstep` | `cstep`, over the calls of a line ([decision 18](decisions/0018-stepping-inside-c.md), confirm it first), and dim lines in the C pane | [stepping: C line steps, cstep](specs/stepping.md#c-line-steps), [screens: cstep](specs/screens.md#cstep) | M |
-| 18 | `claude/cdive-instructions` | `cdive` on other instructions and inside C functions (decision 18, confirm it first), the housekeeping list and its check, the stop limit | [stepping: other instructions](specs/stepping.md#other-instructions) | M |
+| 18 | `claude/cdive-instructions` | `cdive` on other instructions and inside C functions (decision 18, confirm it first), the housekeeping list and its check, the stop limit, and the stop where CPython calls the C library, with the system call it makes | [stepping: other instructions, where CPython ends](specs/stepping.md#other-instructions) | L |
 | 19 | `claude/pyreturn` | `pyreturn` | [stepping: pyreturn](specs/stepping.md#pyreturn), [screens: pyreturn](specs/screens.md#pyreturn) | S |
 | 20 | `claude/gdb-commands` | A redraw after gdb's own commands that move the process | [stepping: commands](specs/stepping.md#commands) | S |
 | 21 | `claude/run-code-option` | `spyc run -c CODE` | [packaging: launcher](specs/packaging.md#launcher) | S |
@@ -70,7 +70,7 @@ landings, the concepts and the skip entries.
 - In M1, tasks 4 to 6 can be built in any order; 7 needs 3 and 4; 8 to 14 follow in order.
 - M2 needs M1. Its tasks can be built in any order, but 19 needs 17 or 18.
 - M3 needs `cdive` (tasks 13 and 18) for the corpus landings; task 22 can start any time after task 6.
-- Totals, at the sizes above: M1 about 39 sessions, M2 about 12, M3 about 15, M4 about 4, so about 70 to 0.1.0. At one
+- Totals, at the sizes above: M1 about 39 sessions, M2 about 14, M3 about 15, M4 about 4, so about 72 to 0.1.0. At one
   session a day, the first screen comes after about a month, the first dive into a C function a week later, and 0.1.0
   after about two and a half months.
 

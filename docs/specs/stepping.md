@@ -221,7 +221,7 @@ process run. At each one it knows, before the call happens, where it goes.
    |---|---|
    | **Housekeeping** | Lets it run, at full speed |
    | **Passed through** | Enters it and adds breakpoints on its own calls |
-   | A function outside CPython, such as the C library's | Lets it run |
+   | A function outside CPython, such as the C library's | Stops before the call ([below](#where-cpython-ends)) |
    | Any other function | Lands on its first line, at the `c` level |
 
 4. If the check stops the process first, the instruction ended without a C call to show: say
@@ -231,7 +231,8 @@ process run. At each one it knows, before the call happens, where it goes.
 All the breakpoints are deleted when the command ends, however it ends.
 
 - **Housekeeping** is a list of names, `_HOUSEKEEPING` in `stepping.py`: the GIL and thread state, locks, memory allocation
-  and deallocation, reference counts, recursion checks, periodic checks, and audit hooks (`PySys_Audit`). A name belongs
+  and deallocation, reference counts, recursion checks, periodic checks, audit hooks (`PySys_Audit`), and the C library's
+  functions for memory, strings, locks and `errno`. A name belongs
   there only if no builtin does its work in it. The function that a call instruction calls is never skipped, whatever its
   name. A test checks the list against every C function that Python code can call directly: *(3.15)* 2,385 of them, and the
   prototype's list skips none.
@@ -240,6 +241,26 @@ All the breakpoints are deleted when the command ends, however it ends.
   interpreter (`_PyEval_Vector`, `_PyEval_EvalFrameDefault`).
 - **The specializer** (`_Py_Specialize_*`) is a landing place: watching an instruction specialize is part of what SPyC
   teaches.
+
+### Where CPython ends
+
+When the target is outside CPython ([decision 19](../decisions/0019-show-where-cpython-ends.md)), the process stays at the
+line that calls it, at the `c` level, with the message
+`f'{name}() is in the C library, not in CPython: cdive shows if it asks Linux for something'`.
+
+The next `cdive` lets the call run, with a catchpoint on system calls and a breakpoint after the call:
+
+- At a system call: `f'The C library asks Linux for {syscall}: "man 2 {syscall}" tells more'`. Only the first one is named.
+- Back from the call without one: `'The C library answered without asking Linux'`.
+
+The `cdive` after that goes on with the search. The C pane stays on the line of CPython all along.
+
+An extension module built as a shared library, such as `math`, calls CPython's own functions through its PLT, so the target
+is a stub such as `PyFloat_AsDouble@plt`. The function is outside CPython only if `gdb.lookup_global_symbol()` finds no
+function of that name with a source file in the CPython tree. The prototype did not look, and called `PyFloat_AsDouble` a C
+library function.
+
+### Repeating cdive
 
 From inside a dived function, `cdive` continues the same search from where the process is, so it finds the next
 function in call order, deeper or later.
@@ -434,7 +455,26 @@ Example: cdive from function to function
 Example: cdive passes over housekeeping
   Given: 1 import os / 2 path = os.getcwd(), stopped by pystep at line 2
   When: cdive 3 times
-  Then the landings are os_getcwd_impl, posix_getcwd and PyUnicode_DecodeFSDefault
+  Then the first two land on os_getcwd_impl and posix_getcwd, and the third stops at the line of posix_getcwd that calls
+    getcwd()
+```
+
+```
+Example: where CPython ends
+  Given: the stop above, at the line that calls getcwd()
+  Then the message is "getcwd() is in the C library, not in CPython: cdive shows if it asks Linux for something"
+  When: cdive
+  Then the C pane is on the same line, and the message is 'The C library asks Linux for getcwd: "man 2 getcwd" tells more'
+  When: cdive
+  Then the newest frame is PyUnicode_DecodeFSDefault
+```
+
+```
+Example: a CPython function called from an extension module
+  Given: 1 import math / 2 r = math.sqrt(2.0), stopped by pystep at line 2
+  When: cdive until the level is not c
+  Then no message says that PyFloat_AsDouble is in the C library
+  And the call of sqrt is followed by "The C library answered without asking Linux"
 ```
 
 ```

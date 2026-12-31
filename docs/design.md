@@ -201,7 +201,8 @@ are the same as in a CPython without the check: 7 of 7 scripts gave the same seq
   function, from the script or from a library. Inside C and for other instructions it goes to the next function that
   the code calls, found from the calls in its machine code, and passes over housekeeping: the GIL, locks, memory and
   reference counts. It lands in the specializer (`_Py_Specialize_*`), because watching specialization is part of what SPyC
-  teaches. The housekeeping list lives in one place and is covered by integration tests.
+  teaches. Where CPython calls the C library it stops, and names the system call that follows. The housekeeping list lives
+  in one place and is covered by integration tests.
   Measured: 4 to 77 ms per dive. Details in [stepping.md](specs/stepping.md).
 - `pyreturn` finishes C frames until the eval loop is back on top.
 - Errors raise `gdb.GdbError` with a short message.
@@ -357,3 +358,4 @@ considered and its consequences. A decision changes only through a change to its
 | 16 | [Show the program's output in SPyC's screen, through a terminal of its own](decisions/0016-one-screen-with-its-own-terminal.md) |
 | 17 | [Support x86-64 only, with its code in one module](decisions/0017-processor-code-in-one-module.md) |
 | 18 | [Step over calls in C, and dive by the calls of the current function](decisions/0018-stepping-inside-c.md) (proposed) |
+| 19 | [Show where CPython hands the work to the system](decisions/0019-show-where-cpython-ends.md) |
