@@ -11,10 +11,11 @@ import textwrap
 from dataclasses import dataclass, field
 from functools import cache
 
+BLUE = '1;38;5;33'  # as in the logo, and readable on dark and light
 COLORS = {
-    'title': '1;36',
+    'title': BLUE,
     'now': '1;33',
-    'mark': '1;38;5;33',
+    'mark': BLUE,
     'dim': '2',
     'used': '31',
     'new': '32',
@@ -112,12 +113,17 @@ class Painter:
             return text
         try:
             from pygments import highlight
-            from pygments.formatters import TerminalFormatter
+            from pygments.formatters.terminal import TERMINAL_COLORS, TerminalFormatter
             from pygments.lexers import CLexer, PythonLexer
         except ImportError:
             return text
         lexer = (PythonLexer if language == 'python' else CLexer)(stripnl=False, ensurenl=False)
-        return highlight(text, lexer, TerminalFormatter()).rstrip('\n')
+        # Dark blue is hard to read in a Windows console, and cyan does not go with the logo.
+        colors = {
+            token: ('brightblue', 'brightblue') if names[0] in ('blue', 'cyan') else names
+            for token, names in TERMINAL_COLORS.items()
+        }
+        return highlight(text, lexer, TerminalFormatter(colorscheme=colors)).rstrip('\n')
 
     def variables(self, title: str, pairs: list[tuple[str, str]], limit: int) -> list[str]:
         """A window with one variable in each line."""
