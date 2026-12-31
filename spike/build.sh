@@ -20,8 +20,9 @@ echo 'Building CPython, a few minutes. The log is build.log'
 } > "$home/build.log" 2>&1 || { tail -30 "$home/build.log"; exit 1; }
 "$home/python/bin/python3.15" "$here/cpython/tables.py" "$home/cpython/spyc_tables.json"
 
-# The sources stay for gdb, the built files go.
-find . \( -name '*.o' -o -name '*.a' -o -name '*.so' \) -delete
-rm -rf python Programs/_freeze_module _bootstrap_python build Lib/test "$home/python/lib/python3.15/test"
-rm -f "$home"/python/lib/libpython*.a "$home"/python/lib/python3.15/config-*/libpython*.a
+# Only what spyc and spyc_inside read stays: the C files, the gdb helper, the tables and Lib, the installed library.
+rm -rf Lib
+find . ! -type d ! -name '*.[ch]' ! -name '*.inc' ! -name 'spyc_*.json' ! -path ./Tools/gdb/libpython.py -delete
+ln -s ../python/lib/python3.15 Lib
+rm -rf "$home"/python/lib/{libpython*.a,python3.15/{test,config-*/libpython*.a}}
 echo "Done. Run: SPYC_HOME=$home $here/spyc SCRIPT"
