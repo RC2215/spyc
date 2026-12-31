@@ -59,7 +59,7 @@ Watch for two traps when running by hand:
 While fixing a failure, rerun only that test (`-k name` or `tests/test_x.py::test_y`), then the whole `-m gdb` set
 once at the end.
 
-Also run the real thing once, as the definition of done asks, once `--commands` exists (roadmap task 9):
+Also run the real thing once, as the definition of done asks, once `--commands` exists (roadmap task 11):
 
 ```bash
 docker run --rm --cap-add=SYS_PTRACE -v "$PWD:/work" spyc-dev run --commands steps.txt tests/scripts/<script>.py

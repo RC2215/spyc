@@ -81,7 +81,7 @@ reviewed is the code that is committed.
 Run the commands in `CLAUDE.md`: pre-commit and the unit tests, and for any change to the gdb side the integration
 tests with the spyc-gdb-tests skill. When something fails, rerun only what failed while fixing it, then the full set
 once at the end. Then run the change for real, as the definition of done asks:
-`spyc run --commands steps.txt tests/scripts/<script>.py`. `--commands` arrives with roadmap task 9; before it,
+`spyc run --commands steps.txt tests/scripts/<script>.py`. `--commands` arrives with roadmap task 11; before it,
 say that the real run is not possible yet instead of counting it as done.
 
 ## 9. Independent review
@@ -141,7 +141,7 @@ End with a short report to the maintainer:
   `tests/scripts/loop.py`, at 100 columns and without colors (`COLUMNS=100 NO_COLOR=1`), and show each actual
   screen beside the approved one in a code block, with every difference marked and explained. A difference the
   spec allows (an address, a timing) is named as such; any other difference is a bug or a spec change for the maintainer to
-  decide. Before roadmap task 9 there are no screens yet: say so.
+  decide. Before roadmap task 11 there are no screens yet: say so.
 - Spec changes made, and anything outside the task that looked wrong, for a later task.
 - Open checks the roadmap row names (such as task 2's question about tracing in Docker), with what was found.
 

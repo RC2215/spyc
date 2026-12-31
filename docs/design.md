@@ -32,6 +32,7 @@ measurements it rests on.
   Specialization, caches and the eval loop behave as in a normal run. SPyC adds one thing to the CPython it builds: a
   check that can stop before an instruction.
 - **Python first:** The user starts at the Python line and zooms in only when they ask for it.
+- **What runs when I call this?** This is the main question. One command goes from the line to the function it calls.
 - **One command:** A Dockerfile builds everything SPyC needs. Docker is the only way to install it.
 - **Plain gdb underneath:** Every gdb command keeps working, for users who want to go deeper.
 
@@ -69,7 +70,7 @@ A session starts at the first line of the code. The user steps from there and zo
 | `pyfinish` | `pf` | Python line | Run until the current function returns |
 | `opstep` | `on` | Bytecode instruction | Show the line's instructions, then run them one at a time |
 | `cstep` | `cn` | C line | Run to the next line of C, inside or below the current instruction |
-| `cdive` | `cdv` | C function | Run to the next C function the current instruction calls. Repeat to walk through them |
+| `cdive` | `cdv` | Called function | Enter the function that the line or the instruction calls, in C or in Python. Inside C, go to the next C function |
 | `pyreturn` | `cr` | C line | Finish the C functions and return to the instruction's own C code in the eval loop |
 
 The first `opstep` on a line runs nothing: it shows the line's first instruction before it runs. The next one runs it.
@@ -195,11 +196,12 @@ are the same as in a CPython without the check: 7 of 7 scripts gave the same seq
 - `cstep` moves one C line, inside the current instruction or below it. It steps by machine instructions, because gdb's
   own `step` can run away in functions that start with a label (`_Py_dict_lookup`), and passes over the generated
   scaffolding, the lines that compile to nothing and the inline helpers of the headers.
-- `cdive` lands on the C function a `CALL` calls, found from the callable on the value stack. For other instructions
-  it steps by machine instructions until a new C frame appears below the eval loop, and lands there.
-  It steps over helpers that are plumbing, such as `check_periodics`. When the call is to a Python function of the script it
-  lands on that function's first instruction instead; a Python function from elsewhere has no C function to show. It lands in the specializer (`_Py_Specialize_*`), because watching
-  specialization is part of what SPyC teaches. The plumbing list lives in one place and is covered by integration tests.
+- `cdive` on a Python line runs to its first call and enters the called function, found from the callable on the value
+  stack: the C function that does the work, past the conversion of its arguments, or the first instruction of a Python
+  function, from the script or from a library. For other instructions it steps by machine instructions until a new C frame
+  appears below the eval loop, and lands there. It steps over helpers that are plumbing, such as `check_periodics`. It
+  lands in the specializer (`_Py_Specialize_*`), because watching specialization is part of what SPyC teaches. The
+  plumbing list lives in one place and is covered by integration tests.
   Measured: 0.01 to 0.25 s per dive. Details in [stepping.md](specs/stepping.md).
 - `pyreturn` finishes C frames until the eval loop is back on top.
 - Errors raise `gdb.GdbError` with a short message.
@@ -255,7 +257,7 @@ Short English explanations, written ahead of time and shipped in `rc_spyc/gdb/ex
 ## Scope for v1
 
 v1 is a walking skeleton: the smallest SPyC that shows what pdb cannot, the bytecode and the C beneath a line, built
-end to end first and widened afterwards. The bytecode and C levels come first, by about the 33rd session, so they
+end to end first and widened afterwards. The bytecode and C levels come first, by about the 39th session, so they
 are tried on real scripts early. See [the roadmap](roadmap.md).
 
 **In v1 (release 0.1.0):**
@@ -278,8 +280,8 @@ instruction.
 - Other CPython versions, and a reduced mode without the bytecode level.
 - macOS, Windows, Linux on aarch64, and Docker Desktop on macOS or Windows.
 - Attaching to a running process, threads, subinterpreters, free-threaded builds.
-- Stepping through the user's other modules: only the script file is stepped, and a module next to it runs without
-  stops.
+- Stepping through the user's other modules by themselves: a module next to the script runs without stops, until `cdive`
+  enters one of its functions.
 - Packages from outside the standard library: the image does not install them.
 - Deep C recursion as in an optimized build: CPython is built with `-O0`, so C frames are larger, and recursion through
   C (`sorted` calling `__lt__` calling `sorted`) overflows the 8 MB C stack at a depth of 200 to 400.
@@ -345,3 +347,4 @@ considered and its consequences. A decision changes only through a change to its
 | 12 | [v1 is a walking skeleton](decisions/0012-walking-skeleton.md) |
 | 13 | [Step from the first line, show C on demand, give the program its own pane](decisions/0013-step-only.md) |
 | 14 | [Build a check into CPython](decisions/0014-check-inside-cpython.md) |
+| 15 | [Start from the call](decisions/0015-start-from-the-call.md) |

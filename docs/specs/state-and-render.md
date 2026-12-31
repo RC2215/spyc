@@ -16,7 +16,7 @@ Level = Literal['python', 'bytecode', 'c']
 
 @dataclass(frozen=True)
 class PyLocation:
-    path: Path              # the script
+    path: Path              # the script, or the library file of a function the user entered
     line: int
     function: str           # co_qualname, '<module>' at module level
     handler: bool           # at an exception handler with no line of its own
@@ -30,6 +30,14 @@ class Instruction:
     argrepr: str
     base: str | None        # the generic instruction it specializes, e.g. 'BINARY_OP'
     current: bool
+
+
+@dataclass(frozen=True)
+class Callee:
+    name: str               # 'os_getcwd_impl', 'exists'
+    language: Literal['Python', 'C'] | None
+    path: Path | None
+    line: int | None
 
 
 @dataclass(frozen=True)
@@ -71,6 +79,7 @@ class DebuggerState:
     location: PyLocation
     local_values: tuple[tuple[str, str], ...]
     instructions: tuple[Instruction, ...]
+    callee: Callee | None   # at a call, what it is about to run
     stack_effect: str       # e.g. 'BINARY_OP_ADD_INT (left, right -- res)'
     value_stack: tuple[StackValue, ...]
     c_location: CLocation | None
@@ -106,6 +115,8 @@ with no locals to show, the line is left out.
 Title `Bytecode · line 3`. One row per instruction: the marker, the opname padded to the longest, the argrepr, and a
 note: `specialized from BINARY_OP` for a specialized instruction.
 At most 12 rows, as a window around the current one.
+
+At a call, one line follows: `Calls os_getcwd_impl, written in C: Modules/posixmodule.c:4817`.
 
 ### C
 
@@ -206,6 +217,12 @@ Example: bytecode level
   Then the Bytecode pane has 5 rows, the third marked, with "specialized from BINARY_OP"
   And the screen has no C pane
   And the Value stack rows are right int 2 immortal consumed, left int 1 immortal consumed, null_or_index NULL, iter range_iterator
+```
+
+```
+Example: at a call
+  Given: the state at the CALL of os.getcwd(), level bytecode
+  Then the line under the instructions is "Calls os_getcwd_impl, written in C: Modules/posixmodule.c:4817"
 ```
 
 ```

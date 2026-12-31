@@ -33,7 +33,7 @@ SPyC runs your script with CPython 3.15.3, which the image builds for you. It ru
 Limits:
 
 - Only the main thread is followed.
-- Only the script file is stepped: a module next to it runs without stops.
+- Only the script file is stepped: other modules run without stops, until `cdive` enters one of their functions.
 - The script can import the standard library and the modules next to it, not other packages.
 - Very deep recursion through C code fails earlier than in a normal Python.
 
@@ -82,7 +82,7 @@ Zoom in and out with these commands. An empty line repeats the last one.
 | `pyfinish` | `pf` | Run until the current function returns |
 | `opstep` | `on` | Show the instructions of the line, then run them one at a time |
 | `cstep` | `cn` | Run to the next line of C, inside or below the current instruction |
-| `cdive` | `cdv` | Run to the next C function the current instruction calls. Repeat to walk through them |
+| `cdive` | `cdv` | Enter the function that the line or the instruction calls, in C or in Python. Inside C, go to the next C function |
 | `pyreturn` | `cr` | Finish the C functions and return to the instruction's own C code |
 
 When the script ends, the screen shows its exit status. Type `quit` or press Ctrl-D to leave.

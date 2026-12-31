@@ -6,7 +6,7 @@ commands, calls stepping, hands the state to the renderer and prints the screen.
 It also turns a `SpycException` raised below it into a
 `gdb.GdbError` with the same message.
 
-Rests on spikes S5 (cdive), S6 (machine-instruction steps), S9 (the program's pane) and S10 (the check), see
+Rests on spikes S5 and S11 (cdive), S6 (machine-instruction steps), S9 (the program's pane) and S10 (the check), see
 [README](README.md#spikes).
 
 ## Session
@@ -159,8 +159,24 @@ reference counts; `cdive` still finds a real function they call, such as a deall
 
 ## cdive
 
-Runs to the next C function the current instruction calls, in the order the C code calls them. Repeating it walks
-through them one by one, depth first.
+Enters the function the user is looking at. What that is depends on where the process is:
+
+| Where | `cdive` |
+|---|---|
+| At the `python` level | Runs to the first call of the line and enters the function it calls |
+| At a call, at the `bytecode` level | Enters the function it calls |
+| At any other instruction, or inside a C function | Runs to the next C function, in the order the C code calls them, depth first |
+
+### From a Python line
+
+1. Look for a `CALL`, `CALL_KW` or `CALL_FUNCTION_EX`, specialized forms included, among the instructions of the line from
+   the current one on ([frames.md](frames.md#instructions-of-a-line)). If there is none, raise
+   `gdb.GdbError(f'Line {line} calls no function: use opstep to see its instructions')` before anything runs.
+2. `run('call')`. If the stop is at the call, go on as in [CALL instructions](#call-instructions).
+3. If it is at a new line, the call was jumped over (`x and f()`): the step ends there, at the `python` level, with the
+   message `f'Line {line} went on without a call'`.
+
+In `f(g(x))` the first call that runs is `g`. To enter `f`, `opstep` to its `CALL`.
 
 ### CALL instructions
 
@@ -185,13 +201,20 @@ The callable's C entry point:
 | `method_descriptor` | Breakpoint on `((PyMethodDescrObject *)callable)->d_method->ml_meth` |
 | `method` (a bound method) | The same rules, applied to its `im_func` |
 | `type` defined in C | Breakpoint on its `tp_vectorcall` when set, else its `tp_new` |
-| `type` whose `__init__` or `__new__` is Python code, and `function` | If that code is in the script: `opstep`, which lands on its first instruction. Otherwise: `gdb.GdbError('This call runs Python code outside the script: use opstep to step over it')` |
+| `type` whose `__init__` or `__new__` is Python code, and `function` | `Tracker.follow()` its code object, unless it is in the script, then `run('instr')`, which lands on its first instruction |
 | anything else | As any other instruction (below) |
 
 SPyC sets a temporary breakpoint on the address and continues.
 It lands on the function's first line, or at the next instruction of a followed frame if that comes first (the call failed
-before reaching the function, or the function was not reached). When the function is an Argument Clinic wrapper
-(file under `clinic/`), it steps on into the `*_impl` it calls.
+before reaching the function, or the function was not reached).
+
+When the entry point is an Argument Clinic wrapper (file under `clinic/`), the breakpoint goes on the `NAME_impl` it calls,
+so the conversion of the arguments runs without a stop. If there is no such function, `cdive` lands on the wrapper.
+Verified in S11: `os.listdir`, `os.stat`, `os.access` and `os.urandom` stop directly in their `_impl`.
+
+A library function that was entered is followed like the script, with its own source in the Python pane
+([frames.md](frames.md#library-files)), until it returns. The Python functions it calls run without stops, unless `cdive`
+enters them too.
 
 Verified in S5: `len` (generic `CALL`) lands on `builtin_len`, `list.sort` on `list_sort` (clinic wrapper) then
 `list_sort_impl`, `math.sqrt` on `math_sqrt`, `range(3)` on `range_vectorcall`, `dict.get` on `dict_get`, `object()`
@@ -331,7 +354,46 @@ Example: cdive on a specialized len
 Example: cdive on a library Python function
   Given: s = json.dumps(1), at CALL
   When: cdive
-  Then it raises "This call runs Python code outside the script: use opstep to step over it"
+  Then the state is at the first instruction of dumps in Lib/json/__init__.py, at the bytecode level
+  When: pyfinish
+  Then the stop is STORE_NAME s in <module>
+```
+
+```
+Example: cdive from a Python line
+  Given: 1 import os / 2 path = os.getcwd(), stopped by pystep at line 2
+  When: cdive
+  Then the newest frame is os_getcwd_impl in Modules/posixmodule.c, at the c level
+```
+
+```
+Example: cdive passes over the conversion of arguments
+  Given: 1 import os / 2 names = os.listdir('.'), stopped by pystep at line 2
+  When: cdive
+  Then the newest frame is os_listdir_impl, not path_converter
+```
+
+```
+Example: from a library function down to C
+  Given: 1 import os / 2 found = os.path.exists('.'), stopped by pystep at line 2
+  When: cdive
+  Then the state is at the first instruction of exists in Lib/genericpath.py, at the bytecode level
+  When: pystep until the line that calls os.stat, then cdive
+  Then the newest frame is os_stat_impl
+```
+
+```
+Example: cdive on a line with no call
+  Given: tests/scripts/loop.py, stopped by pystep at line 3
+  When: cdive
+  Then it raises "Line 3 calls no function: use opstep to see its instructions", and the process has not moved
+```
+
+```
+Example: a call that is jumped over
+  Given: 1 x = 0 / 2 x and print(x) / 3 y = 1, stopped by pystep at line 2
+  When: cdive
+  Then the stop is line 3 at the python level, with the message "Line 2 went on without a call"
 ```
 
 ```

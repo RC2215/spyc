@@ -72,6 +72,27 @@ argument as `LOAD_ATTR` does.
 | Jump | the target as "to OPNAME", with the target's current name, or "to line N" | `JUMP_BACKWARD_NO_JIT to FOR_ITER_RANGE` |
 | Anything else | the oparg | `CALL 1` |
 
+## The called function
+
+At a `CALL`, `CALL_KW` or `CALL_FUNCTION_EX`, the callable is on the value stack before the call runs
+([stepping.md](stepping.md#call-instructions)). `callee()` describes it, and the Bytecode pane shows it under the
+instructions:
+
+| Callable | Language | Name and place |
+|---|---|---|
+| `builtin_function_or_method`, `method_descriptor` | C | The function `cdive` would land on, with its file and line from the debug information |
+| `function` | Python | `co_qualname`, `co_filename` and `co_firstlineno` of its code |
+| `method` | as its `im_func` | |
+| `type` | C, or Python when its `__init__` or `__new__` is | The class, and the function `cdive` would land on |
+| anything else | not known | Its type, and no place |
+
+S11: in 20 sample calls from `os`, `os.path`, the builtins, `math` and `time`, the name and the language were right in all.
+
+### Library files
+
+*(3.15)* A module that is frozen into the interpreter, such as `os` or `genericpath`, has `<frozen NAME>` as its
+`co_filename`. Its source is `Lib/NAME.py`, or `Lib/NAME/__init__.py`, in the source tree.
+
 ## Value stack
 
 Values from the top of the stack down to the stack base, read as `_PyStackRef`.
@@ -174,6 +195,7 @@ class FrameReader:
     def value_stack(self, frame: int) -> tuple[StackValue, ...]: ...   # decoded, not yet labeled
     def local_values(self, frame: int) -> tuple[tuple[str, str], ...]: ...
     def call_stack(self) -> tuple[StackEntry, ...]: ...
+    def callee(self, stop: Stop) -> Callee | None: ...
 ```
 
 ```python
@@ -221,6 +243,13 @@ Example: instructions of a line
   Then instructions() is
     LOAD_NAME total, LOAD_NAME i, BINARY_OP_ADD_INT +=, STORE_NAME total, JUMP_BACKWARD_NO_JIT to FOR_ITER_RANGE
   And BINARY_OP_ADD_INT is specialized from BINARY_OP, and JUMP_BACKWARD_NO_JIT from JUMP_BACKWARD
+```
+
+```
+Example: the called function
+  Given: 1 import os / 2 os.getcwd() / 3 os.path.exists('.')
+  Then at the CALL of line 2, callee() is os_getcwd_impl, C, Modules/posixmodule.c
+  And at the CALL of line 3, callee() is exists, Python, Lib/genericpath.py:17
 ```
 
 ```
