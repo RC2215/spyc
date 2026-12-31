@@ -52,7 +52,10 @@ The script is `examples/getcwd.py`, which calls `os.getcwd()`, a function that i
 | Type | What you see |
 |---|---|
 | `pn` | Line 3, `path = os.getcwd()` |
-| `on`, then Enter three times | The instructions of the line. At `CALL`, SPyC says which C function it is about to run and where it is |
+| `on` | The instructions of the line. The first is `LOAD_NAME`, which finds the module `os` |
+| `cn` | The C code of `LOAD_NAME` itself, with `name = 'os'` |
+| Enter | The next C line. `v_o` is the module that was found |
+| `on`, then Enter twice | The next instructions. At `CALL`, SPyC says which C function it is about to run and where it is |
 | `cdv` | `os_getcwd_impl`, the C function behind `os.getcwd` |
 | Enter | `posix_getcwd`, which it calls |
 | Enter | The line where CPython calls the C library: `cwd = getcwd(buf, buflen);` |

@@ -21,20 +21,24 @@ def step(view: screen.View) -> tuple[str, str]:
             3: ('os.getcwd() looks like one step. Look at the bytecode instructions that Python made of it.', 'on'),
             4: ('Back in Python. The C string became a Python str, and path holds it: see Locals.', 'pc'),
         }.get(view.python.now, (AWAY, 'pn'))
-    if view.level == 'bytecode' and view.python.now != 3:
+    if view.python.now != 3:
         return AWAY, 'pn'
     if view.level == 'bytecode':
         return {
-            'LOAD_NAME': ('One line, five instructions. The first one finds the module os.', 'on'),
+            'LOAD_NAME': ('One line, five instructions, each with its own C code. Look at the code of this one.', 'cn'),
             'LOAD_ATTR': ('Instructions pass values on a stack. os is there, and this one takes getcwd from it.', 'on'),
             'PUSH_NULL': ('The function itself is on the stack now, ready for the call.', 'on'),
             'CALL': ('SPyC found the C function behind this call, and its file. Go into it.', 'cdv'),
         }.get(next(name for now, name, *_ in view.ops if now), (AWAY, 'pn'))
+    if 'LOAD_NAME' in view.c.title:
+        if 'v_o' in dict(view.c_locals):
+            return 'The C code found the module os: v_o in C locals. on runs the rest of this instruction.', 'on'
+        return 'This is how CPython runs LOAD_NAME. It is about to look up the name os.', 'cn'
     function = view.stack[0][1]
     if function == 'getcwd':
         return 'The bottom: the C library asks Linux for the path. The call stack shows the whole way down.', 'pn'
     if function == 'os_getcwd_impl':
-        return "This is CPython's own C code, stopped while it runs. The next call is one level deeper.", 'cdv'
+        return 'This is the C function that Python calls for os.getcwd. The next call is one level deeper.', 'cdv'
     line = view.c.lines[view.c.now - 1]
     if function == 'posix_getcwd' and 'getcwd(' in line:
         return 'CPython does not know the path either. Here it calls getcwd() of the C library.', 'cdv'
