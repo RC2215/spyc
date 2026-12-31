@@ -125,8 +125,8 @@ End with a short report to the maintainer:
 - The branch and its commits, one line each.
 - A reading guide, so the maintainer knows the new code and not only its behavior: three to five places in it,
   in the order to read them, each as `path:line` and one sentence on what happens there and why, for example
-  "`rc_spyc/gdb/tracker.py:84` moves the watchpoint to the new frame; the old one is deleted in the `finally`
-  below, or a frame that raises would leave it behind". Pick the places that carry the task's idea (where state
+  "`rc_spyc/gdb/stepping.py:84` sets a breakpoint on the called function; it is deleted in the `finally`
+  below, or a call that raises would leave it behind". Pick the places that carry the task's idea (where state
   changes, where a CPython fact is read, where cleanup happens), not boilerplate. It should take about ten
   minutes to read.
 - The definition of done from `CLAUDE.md`, item by item, met or not.
@@ -143,7 +143,7 @@ End with a short report to the maintainer:
   spec allows (an address, a timing) is named as such; any other difference is a bug or a spec change for the maintainer to
   decide. Before roadmap task 9 there are no screens yet: say so.
 - Spec changes made, and anything outside the task that looked wrong, for a later task.
-- Open checks the roadmap row names (such as task 2's questions about watchpoints in Docker), with what was found.
+- Open checks the roadmap row names (such as task 2's question about tracing in Docker), with what was found.
 
 ## 13. Learn it
 

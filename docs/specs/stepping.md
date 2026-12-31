@@ -6,8 +6,8 @@ commands, calls stepping, hands the state to the renderer and prints the screen.
 It also turns a `SpycException` raised below it into a
 `gdb.GdbError` with the same message.
 
-Rests on spikes S1 (tracking), S5 (cdive), S6 (machine-instruction steps), S7 (leaving frames) and S9 (the program's
-pane), see [README](README.md#spikes).
+Rests on spikes S5 (cdive), S6 (machine-instruction steps), S9 (the program's pane) and S10 (the check), see
+[README](README.md#spikes).
 
 ## Session
 
@@ -19,8 +19,7 @@ pane), see [README](README.md#spikes).
    `set inferior-tty`, so the script prints and reads `input()` there, as in any terminal. gdb writes one warning
    there, that it cannot set the controlling terminal: SPyC clears the pane at the stop of step 3, before any line of
    the script has run.
-3. `Tracker.start()` runs to the module's first instruction, `RESUME`.
-4. A `pystep` runs to the first line of the script, and the first screen is drawn at the `python` level. If the script
+3. `Tracker.start()` runs to the first line of the script, and the first screen is drawn at the `python` level. If the script
    never starts, for example because of a syntax error, the first screen is the exit screen, and the error is in the
    program's pane.
 
@@ -80,54 +79,42 @@ The state carries the level of the last command. The level chooses the panes
 
 ## pystep
 
-Runs to the next line of the script, following calls into script functions and returns from them.
-
-1. Call `Tracker.next_instruction()` until the stop is at a new line:
-   - the stop has `new_frame` set (a call, a return, a generator resuming). Frames are not compared by address:
-     a callback called three times often gets the same address each time (measured in S7), and each call is a new
-     line, or
-   - its line, from [frames.md](frames.md#line-numbers), differs from the previous stop's line in the same frame.
-2. Never stop on an instruction of the `RESUME` family: it is the frame's entry, not a line of the user's code.
-   Take one more instruction.
-3. Lines are compared after the handler rule, so cleanup instructions with no line never count as a new line.
+Runs to the next line of any followed frame, following calls into script functions and returns from them: `run('line')`
+([tracker.md](tracker.md#the-check)). The check decides inside the process, so a line that runs 12,000 instructions takes
+0.03 s.
 
 This is the rule `sys.monitoring` uses for LINE events *(3.15, `_Py_call_instrumentation_line` in
 `Python/instrumentation.c`)*: an event only when the line differs from the previous instruction's. A loop on one
-line (`while n: n -= 1`) is one step. A line runs instruction by instruction, however many there are, so a comprehension over 2,000 items takes 8.5 s
-([tracker.md](tracker.md#performance)).
+line (`while n: n -= 1`) is one step.
 
 ## pynext
 
-Runs to the next line of the current frame `F`, stepping over calls: as `pystep`, but with the frame watchpoint
-narrowed to `F` and `P`, the newest script frame older than `F` (none at module level). A script function called on
-the way runs without stops, and the instruction watchpoint stays on `F`, whose `instr_ptr` no deeper frame writes.
-When `F` returns, yields or unwinds, the stop is in `P` at the instruction after the call, or the program runs to its
-end when there is no `P`.
+Runs to the next line of the current frame, stepping over calls: `run('next')`. When the frame returns, yields or unwinds,
+the stop is the first instruction after it in a followed frame, or the program runs to its end when there is none.
 
 ## pyfinish
 
-Runs until the current frame `F` returns, yields or unwinds: the instruction watchpoint is removed and the frame
-watchpoint narrowed to `P`, as for `pynext`. The stop is the caller's next instruction, at the `python` level, with
-the returned value on the value stack, labeled `res` and marked new. In module code it runs to the end of the
-program.
+Runs until the current frame returns, yields or unwinds: `run('finish')`. The stop is the caller's next instruction, at the
+`python` level, with the returned value on the value stack, labeled `res` and marked new. In module code it runs to the end
+of the program.
 
 ## opstep
 
 From the `python` level, the first `opstep` does not move the process. The stop is already at an instruction start: the
 step only sets the `bytecode` level, so the screen shows the line's first instruction before it runs.
 
-From the other levels it runs to the next instruction start in any script frame: one `Tracker.next_instruction()`.
+From the other levels it runs to the next instruction of any followed frame: `run('instr')`.
 On entering a frame it shows the frame's first instruction (`RESUME`, or `COPY_FREE_VARS` or `MAKE_CELL` in a closure, followed by
-`RESUME`), at its own prologue line, see [tracker.md](tracker.md#why-an-access-watchpoint). A re-dispatch shows as
-a second stop at the same instruction, with its message ([tracker.md](tracker.md#re-dispatch)).
+`RESUME`). A re-dispatch shows as
+a second stop at the same instruction, with its message ([tracker.md](tracker.md#what-is-followed)).
 From the `c` level, it runs the rest of the current instruction, and the C functions it is in, at full speed.
 
-## Running freely from the c level
+## Leaving the check
 
-Every command that lets the process run (`opstep`, `pystep`, `pynext` and `pyfinish` from the `c` level, the `CALL`
-path of `cdive`, the `finish` of `pyreturn`) first calls `Tracker.resume()`, so both watchpoints are set while it runs:
-the next script instruction, in any frame, stops it. Only the `stepi` loops of `cstep` and `cdive` run with the tracker
-suspended, and they check for a new instruction themselves after every machine instruction (see [cstep](#cstep)).
+At an instruction start the process is inside the check, below the eval loop. `cstep` and `cdive` first call
+`Tracker.arm('instr')` and finish the check's own functions, so the C they show starts at the instruction's own code. The
+check stays armed while they move the process: the next instruction of a followed frame always stops it, however the
+command got there.
 
 ## C line steps
 
@@ -142,7 +129,7 @@ One **C line step**:
 
 1. Remember the newest C frame and its line.
 2. `stepi` until one of these:
-   - The interpreter's current frame changed, or the next instruction started: the step ends (see [cstep](#cstep)).
+   - The process entered `spyc_instruction`: the instruction is over (see [cstep](#cstep)).
    - The same C frame is at the start of a line-table entry for another line: the step ends there.
    - A new C frame was entered. If it has no line information (libc) or its file is under `Include/`, `finish` it and
      go on. Otherwise `stepi` past its entry line (the opening brace) and end there.
@@ -159,21 +146,13 @@ Runs to the next C line of the current instruction, or of a C function below it.
 so the C of an instruction that calls no C function is seen too. After `cdive` it goes on line by line inside the
 function, and after `pyreturn` in the eval loop.
 
-1. `Tracker.suspend()`. Record `F`, `tstate->current_frame`, and `E`, the eval loop C frame that runs it.
+1. [Leave the check](#leaving-the-check).
 2. Take one C line step.
 3. Look at where it stopped:
-   - `tstate->current_frame` is not `F`: the instruction called or returned into Python code. `Tracker.resume()`
-     and `next_instruction()`; the step ends at the `bytecode` level wherever the script runs next.
-   - A `stepi` arrived, in `E`, on a prologue line ([cases.md](cases.md#prologue-lines)) from another line: the
-     next instruction has started, at the same place an `opstep` stops (verified in S6). `resume()`; the step ends
-     at the `bytecode` level. The test is the prologue line, not a change of `instr_ptr`: in `while True: pass` the
-     next instruction is the same one, so `instr_ptr` never changes, and `YIELD_VALUE` and `RETURN_GENERATOR`
-     change it mid-instruction.
-   - The stop is in `generated_cases.c.h` on a line with no source line in the metadata (scaffolding), or on one
-     whose source line is compiled out ([cases.md](cases.md#compiled-out-lines)): go back to 2.
+   - It entered `spyc_instruction`: continue. The check stops at the next instruction of a followed frame, at the
+     `bytecode` level, exactly where an `opstep` stops.
+   - The stop is on a scaffolding line ([cases.md](cases.md#c-line-mapping)): go back to 2.
    - Otherwise the step ends at the `c` level.
-4. If the step ends at the `c` level, the watchpoints stay suspended. The next command that lets the process run
-   resumes them.
 
 Header helpers (`PyStackRef_AsPyObjectBorrow`, `Py_INCREF`) are stepped over because they are one-line casts and
 reference counts; `cdive` still finds a real function they call, such as a deallocator.
@@ -209,8 +188,8 @@ The callable's C entry point:
 | `type` whose `__init__` or `__new__` is Python code, and `function` | If that code is in the script: `opstep`, which lands on its first instruction. Otherwise: `gdb.GdbError('This call runs Python code outside the script: use opstep to step over it')` |
 | anything else | As any other instruction (below) |
 
-SPyC sets a temporary breakpoint on the address, resumes the tracker so both watchpoints are set, and continues.
-It lands on the function's first line, or at the next script instruction if that comes first (the call failed
+SPyC sets a temporary breakpoint on the address and continues.
+It lands on the function's first line, or at the next instruction of a followed frame if that comes first (the call failed
 before reaching the function, or the function was not reached). When the function is an Argument Clinic wrapper
 (file under `clinic/`), it steps on into the `*_impl` it calls.
 
@@ -220,11 +199,11 @@ on `object_new` (`object` has no `tp_vectorcall`).
 
 ### Other instructions
 
-1. `Tracker.suspend()`. Record `I`, the current instruction, `F`, `E` and the gdb frame depth.
+1. [Leave the check](#leaving-the-check) and record the gdb frame depth.
 2. `stepi` until one of these:
    - A new C frame appears that is not plumbing (below): `stepi` past its entry line and land there, at the `c` level.
-   - The current frame changes or the next instruction starts, as in `cstep`: the instruction ended without a C call to
-     show. Resume the tracker, stop at the next instruction, and say `f'{opname} calls no C function'`.
+   - The process entered `spyc_instruction`, as in `cstep`: the instruction ended without a C call to show. Continue to
+     the check's stop and say `f'{opname} calls no C function'`.
    - 20,000 machine instructions pass (about 8 s): stop where the process is and say
      `'Stopped after 20000 instructions without a call'`.
 3. A frame is **plumbing**, and stepping goes on through it, when:
@@ -255,8 +234,8 @@ Finishes the C functions below the eval loop and returns to the instruction's ow
 
 - Run gdb's `finish` until the newest C frame is `_PyEval_EvalFrameDefault`. The step ends at the `c` level,
   on the line after the call.
-- The tracker is resumed first, so if a script instruction runs on the way (a C function calls back into the
-  script), the process stops there, at the bytecode level.
+- The check stays armed, so if a script instruction runs on the way (a C function calls back into the script), the
+  process stops there, at the bytecode level.
 - At the eval loop already, it raises `gdb.GdbError('Already in the eval loop: use opstep to go on')`.
 
 ## Interface
@@ -390,7 +369,7 @@ Example: cstep to the end of an instruction
   Given: tests/scripts/loop.py, third iteration, at STORE_NAME total
   When: cstep until the level is bytecode
   Then every c-level stop is on a mapped line of STORE_NAME or inside a C function below it, never on an assert
-  And the last stop is at JUMP_BACKWARD_NO_JIT, on its prologue line, exactly where opstep would stop
+  And the last stop is at JUMP_BACKWARD_NO_JIT, exactly where opstep would stop
 ```
 
 ```
@@ -404,7 +383,7 @@ Example: a function gdb's step runs away in
 Example: next instruction on the same address
   Given: 1 n = 0 / 2 while True: pass, at JUMP_BACKWARD on line 2
   When: cstep until the level is bytecode
-  Then the stop is JUMP_BACKWARD again, at its prologue line
+  Then the stop is JUMP_BACKWARD again
 ```
 
 ```

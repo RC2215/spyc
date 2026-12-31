@@ -35,7 +35,7 @@ the first ones cost a learner the most:
    Check the ones that matter against the source at the supported tag, as the spyc-cpython-check skill says.
    A fact you could not check is listed as unchecked, not passed.
 3. **Correctness.** Wrong values on the screen, an off-by-one in line or instruction numbers, an error path that
-   leaves a watchpoint, breakpoint or process behind, a case the spec names that the code silently ignores.
+   leaves a breakpoint or process behind, a case the spec names that the code silently ignores.
 4. **Scope.** Anything built beyond the task's row, anything the design lists as out of scope, a new dependency.
 5. **Boundaries and rules.** The import boundaries in `CLAUDE.md` (`gdb` only in the listed modules, stdlib only in
    the launcher), the commit rules, the style rules that tooling does not enforce.

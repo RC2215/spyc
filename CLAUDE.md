@@ -93,12 +93,13 @@ Flat layout, no `src/`. The package folder at the repository root is `rc_spyc/`,
 (`import rc_spyc`). The distribution is `rc-spyc` and the command is `spyc`. No folder or module is named `spyc`.
 The product is written **SPyC** in prose.
 
-The code runs in two different interpreters, and nothing of SPyC runs in the debugged CPython.
-Keep the boundaries strict:
+The code runs in two different interpreters. In the debugged CPython runs only the check, `cpython/spyc_hook.c`, which
+reads the interpreter's state and never changes it, allocates or raises. Keep the boundaries strict:
 
 | Part | Runs in | May import |
 |---|---|---|
 | `rc_spyc/cli.py` (launcher) | the image's Python 3.12 | stdlib only |
+| `cpython/prepare.py` | the image's Python 3.12, before CPython is built | stdlib, CPython's `Tools/cases_generator` |
 | `rc_spyc/gdb/` | gdb's embedded Python, >= 3.10 | stdlib, `gdb`, CPython's `libpython.py`, `rc_spyc.exceptions`, Pygments if installed |
 
 Pygments is optional: import it lazily and draw without colors when it is missing.

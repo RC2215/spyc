@@ -15,7 +15,7 @@ The code, test, tooling and docs conventions of SPyC. Loaded by `CLAUDE.md`.
   state and never print, so stepping and drawing are each tested on its own.
 - **Fail early and precisely:** Validate arguments at construction time. Raise the package's own exception
   and name the offending values: `f'Unknown options for {command}: {", ".join(unknown)}'`.
-- **Always clean up:** Anything started (a process, a watchpoint, a breakpoint, a temporary directory) is stopped in a `finally`
+- **Always clean up:** Anything started (a process, a breakpoint, a temporary directory) is stopped in a `finally`
   or a context manager, even when the caller stops early.
 - **Do not mutate inputs:** Copy what you change and build a new object.
 - **Whitelists are constants:** Fixed sets of allowed names are `Final[frozenset[str]]`.
@@ -78,7 +78,7 @@ class Tracker:
     """
     The interpreter's current instruction.
 
-    This class owns the watchpoint on the current frame's ``instr_ptr`` and moves it across calls and returns.
+    This class arms the check inside CPython and reads what it reports.
 
     :param script: Path to the Python script being debugged.
     """

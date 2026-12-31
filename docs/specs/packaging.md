@@ -49,7 +49,7 @@ The debug CPython and its source tree come from `SPYC_PYTHON` and `SPYC_CPYTHON_
    window closes.
 
 A `SpycException` becomes `spyc: MESSAGE` on stderr and exit status 2, before tmux opens. A failure of the gdb side
-to start the session (no permission to trace, no hardware watchpoints) closes the window, and the launcher prints its
+to start the session (no permission to trace, a CPython without the check) closes the window, and the launcher prints its
 message the same way, from a file in the session's directory.
 
 ### The tmux window
@@ -81,7 +81,8 @@ Build steps:
    libncurses, uuid), xz-utils, ca-certificates, curl.
 3. Download `Python-3.15.3.tar.xz` from python.org, check it against the SHA-256 pinned in the Dockerfile
    (`ARG CPYTHON_VERSION`, `ARG CPYTHON_SHA256`), and unpack it to `/opt/cpython-src`.
-4. In `/opt/cpython-src`: `./configure --prefix=/opt/cpython CFLAGS="-O0 -g3"`, `make -j"$(nproc)"`,
+4. Prepare the source tree with `cpython/prepare.py` ([Preparing CPython](#preparing-cpython)), then, in
+   `/opt/cpython-src`: `./configure --prefix=/opt/cpython CFLAGS="-O0 -g3"`, `make -j"$(nproc)"`,
    `make install`. Built in the source tree, so `abs_srcdir` is `/opt/cpython-src`.
    No `--with-pydebug`: it changes reference counting and runs the asserts, so the interpreter would not be the one
    users run. No `--enable-optimizations`, no LTO, no JIT.
@@ -101,9 +102,27 @@ alias and the examples. A script that writes files into `/work` writes them as
 uid 1000; `--user "$(id -u):$(id -g)"` makes them the host user's. The cache does not depend on the user or on
 `HOME`, so it is found under any uid.
 
+## Preparing CPython
+
+`cpython/prepare.py SOURCE_DIR` changes a CPython source tree once, before it is configured
+([decision 14](../decisions/0014-check-inside-cpython.md)). It is stdlib only, and the build runs it with the image's Python
+3.12.
+
+1. **The check.** It copies `spyc_hook.h` and `spyc_hook.c` into `Python/` and adds two `#include` lines to
+   `Python/ceval.c`, right after `#include "ceval_macros.h"`. That line must occur exactly once.
+2. **The line directives.** It runs CPython's own `Tools/cases_generator` again, recording which line of
+   `Python/bytecodes.c` each written line starts from, and writes `Python/generated_cases.c.h` with `#line` directives. It
+   also writes `Python/generated_cases_plain.c.h`, without them ([cases.md](cases.md#c-line-mapping)). A directive cannot
+   stand inside a macro's arguments or after a continued line, so none is written there.
+
+If a line it needs is missing, it stops with a message that names the file, and the image is not built. Both files of the
+check are SPyC's own (MIT). No CPython text is in the repository.
+
 ## Repository layout
 
 ```
+cpython/             changes the CPython source before it is built, never shipped in the package
+  prepare.py  spyc_hook.h  spyc_hook.c
 rc_spyc/
   __init__.py        empty: gdb's Python imports the package without its installed metadata
   cli.py             the launcher
@@ -148,13 +167,12 @@ a `concurrency` group that cancels older runs of the same ref, `timeout-minutes`
 | `pre-commit.yaml` | pull requests, pushes to `main` | `pre-commit run --all-files` |
 | `tests.yaml` | pull requests, pushes to `main` | `unit`: `poetry install` and `poetry run pytest --cov`, on Python 3.10 to 3.15, failing under 90% line and branch coverage; `gdb`: build the image with the build context, cached in the Actions cache, then `docker run --cap-add=SYS_PTRACE ... pytest -m gdb` |
 
-Whether GitHub-hosted runners expose hardware watchpoints inside Docker is not yet known. Task 2 checks it in the
-`gdb` job with the two checks below; if they fail, the `gdb` job needs another runner, which the maintainer decides.
+The `gdb` job starts with the two checks below, so that a machine or build problem is not taken for a bug in SPyC.
 
 | Check | How |
 |---|---|
 | Tracing is allowed | gdb runs `PYTHON -c pass` to its end |
-| Hardware watchpoints work | gdb stops at `Py_RunMain`, sets `watch -l _PyRuntime._finalizing`, and expects it to fire as the interpreter exits (verified on 3.15.3) |
+| The check is in the build | gdb finds the function `spyc_stop` in `PYTHON` |
 
 ## Release
 

@@ -7,7 +7,7 @@ description: "Build the SPyC Docker image and run the gdb integration tests (pyt
 
 The integration tests are the only proof that SPyC works on the real interpreter: they run scripts from
 `tests/scripts/` under gdb and the debug CPython 3.15 build. Unit tests with hand-built states cannot catch a wrong
-offset, a watchpoint that never fires or a `cdive` that lands in the eval loop. So for any change to the gdb side,
+offset, a check that never stops or a `cdive` that lands in the eval loop. So for any change to the gdb side,
 `CLAUDE.md` counts a gdb test as passed only when it really ran.
 
 ## 1. Build the image
@@ -27,21 +27,19 @@ CPython on the host as a workaround: the tests must pass in the image users buil
 
 ## 2. Check the machine first
 
-Tracing and hardware watchpoints depend on the machine, not on the code. A cloud VM or container host often hides
-the CPU's debug registers, and then every tracker test fails for a reason no code change can fix. So check both
-before the tests, by hand in the image, with the two checks of the CI section in `docs/specs/packaging.md`: tracing,
-then hardware watchpoints.
+Tracing depends on the machine, and the check inside CPython on the image. When either is missing, every tracker test
+fails for a reason that is not in the package. So check both before the tests, by hand in the image, with the two checks
+of the CI section in `docs/specs/packaging.md`: tracing, then the check.
 
 ```bash
 docker run --rm --cap-add=SYS_PTRACE --entrypoint gdb spyc-dev -q -nx -batch \
     -ex run --args /opt/cpython/bin/python3.15 -c pass
 docker run --rm --cap-add=SYS_PTRACE --entrypoint gdb spyc-dev -q -nx -batch \
-    -ex 'break Py_RunMain' -ex run -ex 'watch -l _PyRuntime._finalizing' -ex continue \
-    --args /opt/cpython/bin/python3.15 -c pass
+    -ex 'info line spyc_stop' /opt/cpython/bin/python3.15
 ```
 
-The first must end with the process exiting normally; the second must stop on the hardware watchpoint with its old
-and new value.
+The first must end with the process exiting normally; the second must name a line of
+`spyc_hook.c`.
 If either check fails, stop, report it with gdb's output, and do not change code to make the tests pass.
 
 ## 3. Run the tests
@@ -75,7 +73,7 @@ Integration tests fail in ways that look alike. Find which one it is before chan
 |---|---|
 | gdb cannot start the process, `ptrace: Operation not permitted` | `--cap-add=SYS_PTRACE` missing, or the host forbids tracing (first check) |
 | `Permission denied` writing `.pytest_cache` or a file under `/work` | The container's uid 1000 does not own the mount: see step 3 |
-| A watchpoint never fires, or `Could not insert hardware watchpoint` | No debug registers on this machine (second check), or more than four watched locations at once |
+| Nothing stops, or `No symbol "spyc_stop"` | The image was built from a CPython that was not prepared (second check), or `spyc_armed` was not set |
 | `No symbol "X" in current context` | The wrong frame is selected, or the name is an inline function or macro, not a symbol, at `-O0 -g3` |
 | An instruction shows its specialized name where the test expects the generic one, or the reverse | Specialization: the spec's example states which form runs on which pass (spike S0) |
 | The test passes locally but the image runs old code | The image was not rebuilt after the change |

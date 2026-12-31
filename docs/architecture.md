@@ -19,9 +19,9 @@ flowchart TB
         init["__init__.py<br/>main()"]
         commands["commands.py<br/>gdb commands, the only printer"]
         stepping["stepping.py<br/>Session: pystep, opstep, cstep, cdive, ..."]
-        tracker["tracker.py<br/>watchpoints, Stop"]
+        tracker["tracker.py<br/>arms the check, Stop"]
         frames["frames.py<br/>location, value stack, call stack"]
-        cases["cases.py<br/>names, stack effects, C line map"]
+        cases["cases.py<br/>names, stack effects, micro-ops"]
         state["state.py<br/>DebuggerState"]
         explain["explain.py<br/>explanations.json"]
         render["render.py<br/>panes and layout"]
@@ -29,6 +29,7 @@ flowchart TB
 
     subgraph target["Debugged CPython 3.15"]
         script["the user's script"]
+        check["spyc_hook.c<br/>the check"]
     end
 
     screen(["SPyC's tmux pane"])
@@ -45,7 +46,9 @@ flowchart TB
 
     commands -- "calls" --> stepping
     stepping --> tracker
-    tracker -- "hardware watchpoints, ptrace" --> script
+    tracker -- "mode" --> check
+    check -- "stops at an instruction" --> tracker
+    script -- "every instruction" --> check
     tracker -- "Stop" --> stepping
     stepping -- "Stop" --> frames
     frames -- "reads memory via gdb and libpython.py" --> script
@@ -65,7 +68,7 @@ flowchart TB
 2. **Setup.** `rc_spyc.gdb.main()` loads the metadata into `Cases`, starts the tracker, and registers the
    commands.
 3. **Step.** A command such as `opstep` calls the `Session` in `stepping.py`, which moves the process with the
-   tracker's watchpoints until it returns a `Stop`. The first `opstep` on a line moves nothing: it only changes the level.
+   tracker until it returns a `Stop`. The first `opstep` on a line moves nothing: it only changes the level.
 4. **Read.** `frames.py` reads the interpreter's memory at that stop: the Python location, the instructions of the
    line, the value stack with each `_PyStackRef` decoded and labeled from the stack effects in `Cases`, the locals
    and the call stack. Together they make a `DebuggerState`.
@@ -77,5 +80,6 @@ flowchart TB
 - Only `commands.py`, `stepping.py`, `tracker.py`, `frames.py` and `__init__.py` (inside `main()`)
   import `gdb`. `cases.py`, `state.py`, `render.py` and `explain.py` do not, so they are unit-tested without gdb.
 - The launcher side uses the stdlib only. `_cases_gen.py` runs in the target CPython, not in gdb.
-- Nothing of SPyC runs in the debugged CPython.
+- The check in `cpython/spyc_hook.c` is the only part of SPyC in the debugged CPython. It reads the interpreter's state
+  and never changes it.
 - Dependencies point inward: the renderer depends on `DebuggerState`, never the reverse.

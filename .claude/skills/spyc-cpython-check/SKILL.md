@@ -42,7 +42,7 @@ not in a commit.
 ## 3. Measure when reading is not enough
 
 Reading answers "what is the layout"; a spike answers "what happens at run time": specialization, which C line runs,
-where a watchpoint fires, how deep a call goes. Write a small throwaway gdb Python script and a target script in a
+where a breakpoint stops, how deep a call goes. Write a small throwaway gdb Python script and a target script in a
 scratch directory, never in the repository, and run it in the Docker image as `docs/specs/README.md` shows:
 
 ```bash

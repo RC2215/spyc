@@ -1,6 +1,6 @@
 # 3. Track instructions with a hardware watchpoint, not `sys.monitoring`
 
-Status: accepted.
+Status: replaced by [0014](0014-check-inside-cpython.md).
 
 ## Context
 

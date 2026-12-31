@@ -17,11 +17,10 @@ Rests on spikes S1 and S3 (see [README](README.md#spikes)).
 | Offset, in code units | `(instr_ptr - code->co_code_adaptive) / sizeof(_Py_CODEUNIT)` |
 | Opcode and oparg | `instr_ptr->op.code`, `instr_ptr->op.arg` |
 | Stack base | `&frame->localsplus[code->co_nlocalsplus]` |
-| Stack top | at an instruction start, the `stack_pointer` local of the `_PyEval_EvalFrameDefault` C frame running `frame`; at any other stop, `frame->stackpointer` |
+| Stack top | at an instruction start, `Stop.stack_pointer`, which the check reports; at any other stop, `frame->stackpointer` |
 | Previous frame | `frame->previous` |
 
-The `stack_pointer` local is readable because the build uses `-O0`. At a C-level stop below the eval loop, gdb selects
-the eval loop's C frame to read it. Away from an instruction start the C locals can be stale: right after a frame
+The eval loop's own C locals are never read, because away from an instruction start they can be stale: right after a frame
 push, the eval loop's `frame` local is still the caller and `stack_pointer` is the caller's, and at `ceval.c:1336`
 `stack_pointer` is not assigned yet. Measured in the second review: depths of -17, -745304 and 16812668 from the C
 local at such stops, and the right depth every time from `frame->stackpointer`, which the push code stores.
@@ -149,8 +148,9 @@ classes, which would crowd the line.
 
 Newest first: the current C function, then the Python frames.
 
-- **The C entry** is gdb's newest C frame whose source is not under `Include/` (inline helpers). In the eval loop it is
-  `_PyEval_EvalFrameDefault` with its line in `generated_cases.c.h`; below it, the function `cdive` or `cstep` is in. The C
+- **The C entry** is gdb's newest C frame that is not SPyC's check and whose source is not under `Include/` (inline
+  helpers). In the eval loop it is `_PyEval_EvalFrameDefault` with its line in `bytecodes.c`, or on scaffolding in
+  `generated_cases.c.h`, the name shown for the plain copy; below it, the function `cdive` or `cstep` is in. The C
   frames below it are not listed.
 - **The Python entries** come from the `tstate->current_frame` chain, following `previous` and passing over entry frames
   (`owner == FRAME_OWNED_BY_INTERPRETER`), never from an eval loop's `frame` local, which is stale right after a frame

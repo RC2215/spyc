@@ -5,7 +5,7 @@
 instruction that runs it and down to the CPython C code underneath. It is a terminal learning tool for the latest
 CPython, on Linux, built on gdb.
 
-Spikes on the real build (S0 to S8 in [the specs](specs/README.md#spikes)) proved that gdb can step a Python script
+Spikes on the real build ([the specs](specs/README.md#spikes) list them) proved that gdb can step a Python script
 and dive into C. This document describes the production design. It is the general design; [the specs](specs/README.md) give the detailed design of each part, with the
 measurements it rests on.
 
@@ -28,9 +28,9 @@ measurements it rests on.
 
 - **Learn by watching:** Show how CPython carries out the user's own code, from the Python line to the C that does
   the work, with a short explanation at each step.
-- **Real CPython, unchanged:** SPyC watches the interpreter from the outside and never changes what runs.
-  Specialization, caches and the eval loop behave exactly as in a normal run, and nothing of SPyC is loaded into the
-  process.
+- **Real CPython:** The script runs the same instructions and the same algorithms as in a normal CPython.
+  Specialization, caches and the eval loop behave as in a normal run. SPyC adds one thing to the CPython it builds: a
+  check that can stop before an instruction.
 - **Python first:** The user starts at the Python line and zooms in only when they ask for it.
 - **One command:** A Dockerfile builds everything SPyC needs. Docker is the only way to install it.
 - **Plain gdb underneath:** Every gdb command keeps working, for users who want to go deeper.
@@ -96,7 +96,7 @@ C code appears only when the user asks for it, with `cstep` or `cdive`: a reader
 
 - **Layout:** Panes stack vertically.
 - **C pane:** The eval loop runs the generated `Python/generated_cases.c.h`. SPyC steps through it and shows the
-  matching line of the readable `Python/bytecodes.c`, with the current micro-op marked in the instruction's chain
+  matching line of the readable `Python/bytecodes.c`, which the build's debug information names, with the current micro-op marked in the instruction's chain
   (`_GUARD_TOS_INT + _GUARD_NOS_INT + _BINARY_OP_ADD_INT + ...`). A line with no readable match is shown from
   the generated file in a different color.
 - **Value stack:** Top first, each value with its type, a short repr, and the name the instruction's stack effect gives it
@@ -120,7 +120,7 @@ SPyC runs in one gdb process. It adds its commands to gdb's own console and draw
  launcher (Python 3.12)                 gdb's embedded Python                debug CPython
 ┌──────────────────────────┐  tmux  ┌──────────────────────────────┐ ptrace ┌──────────────────┐
 │ rc_spyc.cli               │──────►│ rc_spyc.gdb                   │◄──────►│ the user's script │
-│  run                      │       │  commands ─ stepping          │        │ (unmodified)      │
+│  run                      │       │  commands ─ stepping          │        │ + SPyC's check    │
 └──────────────────────────┘        │  tracker ─ frames ─ cases     │        └────────┬─────────┘
                                     │  state ─ render ─ explain     │                 │ prints, reads
                                     └──────────────────────────────┘        ┌────────┴─────────┐
@@ -132,8 +132,8 @@ SPyC runs in one gdb process. It adds its commands to gdb's own console and draw
   gdb side loaded.
 - **gdb side** (`rc_spyc/gdb/`) runs in gdb's embedded Python. It tracks the interpreter, builds the state,
   and draws it.
-- **The debugged CPython** runs the user's script directly, on the terminal of its own pane. Nothing of SPyC is loaded
-  into it.
+- **The debugged CPython** runs the user's script directly, on the terminal of its own pane. The check compiled into it
+  is the only part of SPyC there.
 
 ### State and rendering
 
@@ -147,24 +147,15 @@ and lets a full-screen TUI be added later by drawing the same state.
 SPyC does not use `sys.monitoring`: its LINE and INSTRUCTION events replace instructions with instrumented ones
 that run the generic, unspecialized form, so the user would never see `FOR_ITER_RANGE` or `BINARY_OP_ADD_INT`.
 
-At the start of every instruction the eval loop writes `frame->instr_ptr`. SPyC puts a hardware access watchpoint on
-that field of the current frame and keeps only the stops on the line right after that write, so gdb stops once per
-instruction, in that frame only. Measured on 3.15.3 with an `-O0 -g3` build: 0.45 to 0.71 ms per instruction, and
-specialization happens live (`FOR_ITER` turns into `FOR_ITER_RANGE` on the third pass of a loop).
+SPyC builds CPython with a check at the start of every instruction. It is idle until the tracker arms it. Then it decides,
+inside the process, whether this instruction is one the user asked to see, and only then stops in gdb. The instructions
+are the same as in a CPython without the check: 7 of 7 scripts gave the same sequence.
 
-- `opstep` continues to the next instruction stop.
-- `pystep` repeats it until the line, computed from `instr_ptr` and the code's line table, changes. A line that runs
-  many instructions takes as long as all of them: a comprehension over 2,000 items is 12,016 stops, 8.5 s. The screen
-  shows progress and Ctrl-C stops it.
-- Calls and returns are followed by a second hardware watchpoint, on `tstate->current_frame`, with a condition gdb
-  evaluates itself: it stops only when the new frame's code belongs to the script, or when the watched frame is left.
-  The instruction watchpoint then moves to that frame. Code outside the script runs with no stop, apart from 0.2 to
-  0.33 ms per Python frame change.
-- When the watched frame returns into library code, the instruction watchpoint is removed before its memory is
-  reused. Details in [tracker.md](specs/tracker.md).
-
-A hardware watchpoint uses the CPU's debug registers through the kernel, for the traced process only.
-Some virtual machines and emulators do not provide them: SPyC says so and exits.
+- `opstep` stops at the next instruction of the script, and specialization happens live (`FOR_ITER` turns into
+  `FOR_ITER_RANGE` on the third pass of a loop).
+- `pystep` stops at the next line. The instructions in between cost no stop: a line of 12,000 takes 0.03 s.
+- Code outside the script runs with no stop. When it calls back into the script, the check stops there.
+- A script that only computes runs about 5% slower. Details in [tracker.md](specs/tracker.md).
 
 ## Components
 
@@ -184,6 +175,8 @@ Some virtual machines and emulators do not provide them: SPyC says so and exits.
 - Base `ubuntu:24.04`, for gdb 15, Python 3.12 inside gdb, tmux and `python3-pygments`.
 - CPython at the exact supported tag, configured with `-O0 -g3` and built with gcc, so the eval loop uses computed
   gotos and every C line is steppable. The JIT stays off.
+- The CPython source is prepared before the build: the check, and `#line` directives that lead gdb to `bytecodes.c`
+  ([packaging.md](specs/packaging.md#preparing-cpython)).
 - The C sources stay in the image, for gdb, for the C pane and for the explanation checks.
 - SPyC is installed from the build context, so the image matches the commit it was built from.
 - The bytecode metadata (see [Cases](#cases)) is generated during the build.
@@ -191,15 +184,14 @@ Some virtual machines and emulators do not provide them: SPyC says so and exits.
 
 ### Tracker
 
-`rc_spyc/gdb/tracker.py`. Owns the watchpoints and knows which frame is current, as described in
+`rc_spyc/gdb/tracker.py`. Tells the check when to stop and reads what it reports, as described in
 [Tracking the interpreter](#tracking-the-interpreter).
 
 ### Stepping
 
 `rc_spyc/gdb/stepping.py`. The commands of the zoom levels, built on the tracker.
 
-- `pynext` and `pyfinish` narrow the frame watchpoint to the current frame and its caller, so calls run without
-  stops.
+- `pystep`, `pynext` and `pyfinish` each set a mode of the check, so whatever they pass over runs without stops.
 - `cstep` moves one C line, inside the current instruction or below it. It steps by machine instructions, because gdb's
   own `step` can run away in functions that start with a label (`_Py_dict_lookup`), and passes over the generated
   scaffolding, the lines that compile to nothing and the inline helpers of the headers.
@@ -226,13 +218,13 @@ This module and the generated metadata are the only places that know a CPython v
 
 ### Cases
 
-`rc_spyc/gdb/cases.py`. Maps the eval loop's code to the bytecode definitions.
+`rc_spyc/gdb/cases.py`. Describes the instructions of the build.
 
-- A metadata file is generated from `Python/bytecodes.c` and `Python/generated_cases.c.h` of the exact build:
+- A metadata file is generated from `Python/bytecodes.c` of the exact build:
   opcode names (base and specialized), each instruction's chain of micro-ops, each micro-op's stack effect,
-  and the line ranges of each micro-op in both files.
-- At run time it answers: which instruction and micro-op a line of `generated_cases.c.h` belongs to,
-  and which line of `bytecodes.c` it matches.
+  and the lines of each micro-op.
+- At run time it answers what an instruction takes and leaves on the stack, and which micro-op a line of `bytecodes.c`
+  belongs to.
 - The file is generated in the Docker build. It is derived from CPython's source, so it is never committed.
 
 ### Renderer
@@ -324,9 +316,8 @@ user's machine.
 
 The questions the general design left open are settled in the specs, each with a spike:
 
-- **Following calls:** a second watchpoint on `tstate->current_frame` with a condition evaluated by gdb, 0.2 to
-  0.33 ms per frame change. Generators, callbacks from C, imports and exceptions are covered in
-  [tracker.md](specs/tracker.md).
+- **Following calls:** the check runs for every frame and stops only in followed code. Generators, callbacks from C and
+  exceptions are covered in [tracker.md](specs/tracker.md).
 - **The cases metadata:** CPython's own `Tools/cases_generator`, run by the target interpreter and cached.
   See [cases.md](specs/cases.md).
 - **The opcode table inside gdb:** from that metadata, including the target's `dis` tables.
@@ -342,7 +333,7 @@ considered and its consequences. A decision changes only through a change to its
 |---|---|
 | 1 | [Build on gdb](decisions/0001-build-on-gdb.md) |
 | 2 | [A learning tool for curious Python developers](decisions/0002-a-learning-tool.md) |
-| 3 | [Track instructions with a hardware watchpoint, not `sys.monitoring`](decisions/0003-hardware-watchpoint-tracking.md) |
+| 3 | [Track instructions with a hardware watchpoint, not `sys.monitoring`](decisions/0003-hardware-watchpoint-tracking.md) (replaced by 14) |
 | 4 | [Four zoom levels](decisions/0004-four-zoom-levels.md) |
 | 5 | [The latest CPython only, one per major version, Linux x86_64 only](decisions/0005-latest-cpython-linux-only.md) |
 | 6 | [A Dockerfile the user builds, and nothing else](decisions/0006-dockerfile-only.md) |
@@ -353,3 +344,4 @@ considered and its consequences. A decision changes only through a change to its
 | 11 | [Every change through a reviewed PR](decisions/0011-reviewed-prs.md) |
 | 12 | [v1 is a walking skeleton](decisions/0012-walking-skeleton.md) |
 | 13 | [Step from the first line, show C on demand, give the program its own pane](decisions/0013-step-only.md) |
+| 14 | [Build a check into CPython](decisions/0014-check-inside-cpython.md) |

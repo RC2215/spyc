@@ -16,7 +16,7 @@ answer or predict anything before reading on, and do not wait for a reply.
 
 Ask about the code this task added, and test understanding, not recall: what happens in a case the code handles,
 why it is written one way and not another, what would break if a line changed. For example, "What happens if a
-frame returns in the middle of an `opstep`?" rather than "Which class holds the watchpoint?". Name the file each
+frame returns in the middle of an `opstep`?" rather than "Which class arms the check?". Name the file each
 question is about.
 
 ## 2. One small change
@@ -61,7 +61,7 @@ versions. For gdb, the help built into gdb is always available and always matche
 | `sys.monitoring`, and why SPyC does not use it | [Doc/library/sys.monitoring.rst](https://raw.githubusercontent.com/python/cpython/v3.15.3/Doc/library/sys.monitoring.rst); [sys.monitoring on docs.python.org](https://docs.python.org/3.15/library/sys.monitoring.html) (not fetched); [Python/instrumentation.c](https://raw.githubusercontent.com/python/cpython/v3.15.3/Python/instrumentation.c) |
 | The C side of an instruction, `cdive` | [Python/generated_cases.c.h](https://raw.githubusercontent.com/python/cpython/v3.15.3/Python/generated_cases.c.h); [Python/ceval_macros.h](https://raw.githubusercontent.com/python/cpython/v3.15.3/Python/ceval_macros.h) |
 | CPython's gdb helpers | [Doc/howto/gdb_helpers.rst](https://raw.githubusercontent.com/python/cpython/v3.15.3/Doc/howto/gdb_helpers.rst); [gdb_helpers on docs.python.org](https://docs.python.org/3.15/howto/gdb_helpers.html) (not fetched); [Tools/gdb/libpython.py](https://raw.githubusercontent.com/python/cpython/v3.15.3/Tools/gdb/libpython.py) |
-| gdb watchpoints and breakpoints | In gdb: `help watch`, `help rwatch`, `help awatch`, `help break`. The gdb manual: [Setting Watchpoints](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html) (not fetched) |
+| gdb breakpoints | In gdb: `help break`, `help tbreak` |
 | gdb's Python API | In gdb: `python help(gdb.Breakpoint)`, `python help(gdb.Frame)`, `python help(gdb.Value)`. The gdb manual: [Python API](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Python-API.html), [Breakpoints In Python](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Breakpoints-In-Python.html), [Frames In Python](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Frames-In-Python.html) (not fetched) |
 
 The raw.githubusercontent.com links above were checked at `v3.15.3`. The links marked "not fetched" point at

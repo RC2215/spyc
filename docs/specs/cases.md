@@ -4,18 +4,17 @@
 generates it, run by the target interpreter, and `rc_spyc/_cases_cache.py` (stdlib only, used by the launcher and
 the Docker build) finds or makes the cached file. Nothing outside `rc_spyc/gdb/` imports from it.
 The metadata says what each opcode is called, which micro-ops it is made of, what each micro-op takes from the
-value stack and gives back, and which line of `Python/bytecodes.c` each line of the generated interpreter comes from.
+value stack and gives back, and where each micro-op is in `Python/bytecodes.c`.
 
-Rests on spikes S4 and S4b (see [README](README.md#spikes)).
+Rests on spikes S4b and S10 (see [README](README.md#spikes)).
 
 ## Why generate it
 
 - gdb's Python is not the debugged CPython: its `dis` and `opcode` modules describe another version. Opcode names,
   numbers and the `dis` argument tables must come from the target interpreter.
 - *(3.15)* The interpreter is generated: `Tools/cases_generator` reads the instruction definitions in
-  `Python/bytecodes.c` and writes `Python/generated_cases.c.h`. gdb stops in the generated file, but the learner
-  should read the definitions, which are shorter and carry the micro-op names. Only the generator's own analyzer
-  knows how the two relate.
+  `Python/bytecodes.c` and writes `Python/generated_cases.c.h`. The learner should read the definitions, which are
+  shorter and carry the micro-op names. Only the generator's own analyzer knows which instruction they make up.
 - The metadata is derived from CPython's source (PSF license), so SPyC never ships it: it is generated on the
   user's machine, from the source tree of the build (see [Licensing](../design.md#licensing)).
 
@@ -58,7 +57,6 @@ One JSON object, UTF-8:
 | `instructions` | `{str: Instruction}` | By instruction name |
 | `uops` | `{str: Uop}` | By micro-op name |
 | `labels` | `{str: {"lines": [int, int]}}` | The shared error and unwinding code (`error`, `exception_unwind`, ...) |
-| `generated` | `{"prologues": [int], "lines": {str: [str, str, int]}}` | See [C line mapping](#c-line-mapping) |
 | `dis` | object | `hasname`, `hasconst`, `haslocal`, `hasfree`, `hasjump` (lists of opcodes), `cmp_op` (list of str), `nb_ops` (list of `[name, symbol]`) |
 
 An `Instruction`:
@@ -106,58 +104,28 @@ no outputs. `stack_effect()` therefore returns the family head's effect when the
 
 ## C line mapping
 
-`generated.lines` maps a line of `generated_cases.c.h` to `[owner, part, source_line]`: the instruction (or label)
-whose code it is, the micro-op (or label) it comes from, and the line of `bytecodes.c` it was generated from.
+The CPython that SPyC builds is compiled from a `generated_cases.c.h` with `#line` directives
+([packaging.md](packaging.md#preparing-cpython)), so gdb itself reports the line of `Python/bytecodes.c`:
 
-The generator walks `generated_cases.c.h` once:
+- A line that comes from `bytecodes.c` is reported as that line of that file.
+- A line that the generator added (cache skips, `INSTRUCTION_STATS`, stack-pointer bookkeeping, `DISPATCH()`,
+  declarations of the stack variables) is **scaffolding**. It is reported as a line of
+  `Python/generated_cases_plain.c.h`, a copy of the generated file without the directives. *(3.15)* The copy is
+  identical to the `generated_cases.c.h` of the release.
 
-- `TARGET(NAME) {` opens an instruction; `LABEL(name)` opens a label.
-- *(3.15)* A comment line `// _UOP_NAME` opens the next part inside a macro instruction. An instruction with one
-  part is its own part.
-- Every other non-blank line, except a lone `{` or `}`, is compared with the part's body lines in `bytecodes.c`,
-  whitespace removed, moving forward from the last match:
-  - an exact match, or
-  - *(3.15)* an `if (cond) {` that a condition macro expands to: `EXIT_IF`, `DEOPT_IF`, `ERROR_IF`,
-    `AT_END_EXIT_IF` and `HANDLE_PENDING_AND_DEOPT_IF`, where `cond` is the macro's argument, in parentheses,
-    or negated.
-- A line with no match is generator scaffolding and is not in the map: cache skips, `INSTRUCTION_STATS`,
-  stack-pointer bookkeeping (`stack_pointer += ...`, `_PyFrame_SetStackPointer`), `ASSERT_WITHIN_STACK_BOUNDS`,
-  `DISPATCH()`, `JUMP_TO_LABEL`, `JUMP_TO_PREDICTED`, declarations of the stack variables, and the
-  `#if _Py_TAIL_CALL_INTERP` blocks.
-
-Measured in S4b on 3.15.3: 3,553 generated lines mapped, 101 of them in labels. In S4 every unmatched line was
-checked by hand and is scaffolding.
-
-### Prologue lines
-
-`generated.prologues` lists, for each instruction, the line right after its `frame->instr_ptr = next_instr;`,
-which is where gdb reports the instruction watchpoint (see [tracker.md](tracker.md#instruction-starts)).
-
-*(3.15)* 232 of the 234 instructions have the write. The two without it are `END_FOR` and `INSTRUMENTED_END_FOR`,
-marked `no_save_ip` in `bytecodes.c` so that `POP_ITER` still sees the `FOR_ITER` as the previous instruction.
-`FOR_ITER` skips `END_FOR` when the loop ends (`JUMPBY(oparg + 1)`), so the tracker never needs to stop there;
-when it does run, the step shows the `FOR_ITER` that leads to it, as CPython itself does.
+`part_at()` gives the micro-op of a `bytecodes.c` line: the part of the current instruction whose `lines` hold it. One
+micro-op can serve many instructions, so the current instruction is needed.
 
 ### Compiled-out lines
 
-A line of `bytecodes.c` is **compiled out**, drawn dim and never a `cstep` stop, when it runs no code in the
-supported build. *(3.15)* There are three kinds:
+A line of `bytecodes.c` is **compiled out**, drawn dim, when the build's line table has no entry for it: it runs no code.
+*(3.15)* These are the DSL lines the generator reads and drops (`DEAD(...)`, `INPUTS_DEAD()`, `SYNC_SP()`), the
+`#ifdef Py_GIL_DISABLED` blocks, and the `assert` and statistics lines, which expand to nothing in this build. Checked in
+S10: no line of these kinds has an entry. The `skip` and `skip-dsl` entries ([explanations.md](explanations.md#form))
+explain them.
 
-- **DSL lines:** the generator reads them and emits nothing, so no generated line maps to them. 189 lines of
-  `DEAD(...)`, `INPUTS_DEAD()` and `SYNC_SP()` (second review). The `skip-dsl` entry
-  ([explanations.md](explanations.md#form)) explains them.
-- **Preprocessed away:** the 19 `#ifdef Py_GIL_DISABLED` blocks are copied into `generated_cases.c.h`, but the
-  default build drops them, so the generated lines that map to them have no line-table entry.
-- **Compiled to nothing but kept in the line table:** `assert` is off under `NDEBUG`, and the statistics macros
-  expand to `((void)0)` (no `--with-pydebug`, no `--enable-pystats`). gcc at `-O0` still gives them a line-table
-  entry, so a C step can stop on them (seen in S6 on the asserts of `_BINARY_OP_ADD_INT`).
-  `COMPILED_OUT: Final[frozenset[str]]` in `cases.py` lists their prefixes: `assert(`, `STAT_INC(`,
-  `CALL_STAT_INC(`, `EVAL_CALL_STAT_INC_IF_FUNCTION(` and `OPCODE_DEFERRED_INC(`.
-
-So a `bytecodes.c` line is compiled out when none of the generated lines that map to it has a line-table entry, or
-when it starts with a prefix of `COMPILED_OUT`. The line table belongs to the build, so `rc_spyc/gdb/frames.py`
-reads the generated lines that have one, once per session, from `gdb.Symtab.linetable()`, and passes them to
-`Cases.compiled_out()`, which never imports `gdb`.
+The line table belongs to the build, so `rc_spyc/gdb/frames.py` reads the lines that have an entry, once per session, from
+`gdb.Symtab.linetable()`, and passes them to `Cases.compiled_out()`, which never imports `gdb`.
 
 ### The tail-calling interpreter
 
@@ -177,8 +145,7 @@ class Cases:
     def opname(self, opcode: int) -> str: ...
     def instruction(self, name: str) -> InstructionInfo: ...
     def stack_effect(self, name: str, oparg: int) -> StackEffect: ...
-    def source_line(self, generated_line: int) -> SourceLine | None: ...
-    def is_prologue(self, generated_line: int) -> bool: ...
+    def part_at(self, instruction: str, line: int) -> str | None: ...
     def uop_source(self, uop: str) -> tuple[int, int] | None: ...
     def compiled_out(self, executable: frozenset[int]) -> frozenset[int]: ...
 ```
@@ -198,14 +165,14 @@ def load_cases(python: Path, source_dir: Path, cache_dir: Path | None = None) ->
 ```
 
 - `uop_source()` returns the micro-op's `lines`, header included, or `None` when it has none.
-- `compiled_out()` takes the generated lines that have a line-table entry and returns the `bytecodes.c` lines that
-  are compiled out ([Compiled-out lines](#compiled-out-lines)).
+- `part_at()` returns the instruction's micro-op whose definition holds the `bytecodes.c` line, or `None`.
+- `compiled_out()` takes the `bytecodes.c` lines that have a line-table entry and returns those that are compiled out
+  ([Compiled-out lines](#compiled-out-lines)).
 
 `cases.py` never imports `gdb`, so it is unit-tested without it: every error raises `SpycException`, and
 `commands.py` turns one met during a gdb command into `gdb.GdbError`.
 
-`InstructionInfo`, `StackEffect` (inputs and outputs, each a tuple of names) and `SourceLine`
-(`owner`, `part`, `line`) are frozen dataclasses in `cases.py`.
+`InstructionInfo` and `StackEffect` (inputs and outputs, each a tuple of names) are frozen dataclasses in `cases.py`.
 
 ## Errors
 
@@ -236,10 +203,9 @@ Example: stack effect
 ```
 Example: C line mapping
   Given: the metadata of 3.15.3
-  Then source_line(190) is (BINARY_OP_ADD_INT, _GUARD_TOS_INT, 641)
-  And source_line(211) is (BINARY_OP_ADD_INT, _BINARY_OP_ADD_INT, 673)
-  And source_line(179), the INSTRUCTION_STATS line, is None
-  And is_prologue(178) is True
+  Then part_at('BINARY_OP_ADD_INT', 641) is _GUARD_TOS_INT
+  And part_at('BINARY_OP_ADD_INT', 673) is _BINARY_OP_ADD_INT
+  And part_at('BINARY_OP_ADD_INT', 1) is None
 ```
 
 ```
@@ -258,7 +224,7 @@ Example: cache
 
 ```
 Example: compiled-out lines
-  Given: the 3.15.3 metadata and the generated lines with a line-table entry in the Docker image's build
+  Given: the 3.15.3 metadata and the bytecodes.c lines with a line-table entry in the Docker image's build
   Then compiled_out() holds every DSL line (DEAD, INPUTS_DEAD, SYNC_SP), every line inside a Py_GIL_DISABLED block,
   and every assert( line of bytecodes.c
   And it holds no line of _BINARY_OP_ADD_INT that calls _PyCompactLong_Add

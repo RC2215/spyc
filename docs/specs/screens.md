@@ -24,7 +24,7 @@ Python · loop.py:3
 locals: total = 1, i = 2
 
 Call stack (Python + C)
-c   generated_cases.c.h:9837     _PyEval_EvalFrameDefault
+c   generated_cases.c.h:9838     _PyEval_EvalFrameDefault
 py  loop.py:3                    <module>
 
 (spyc)
@@ -59,7 +59,7 @@ An immortal object is never freed, so CPython does not count references to it. N
 ints are immortal.
 
 Call stack (Python + C)
-c   generated_cases.c.h:178      _PyEval_EvalFrameDefault
+c   generated_cases.c.h:179      _PyEval_EvalFrameDefault
 py  loop.py:3                    <module>
 
 (spyc)
@@ -154,7 +154,7 @@ An immortal object is never freed, so CPython does not count references to it. N
 ints are immortal.
 
 Call stack (Python + C)
-c   generated_cases.c.h:218      _PyEval_EvalFrameDefault
+c   bytecodes.c:681              _PyEval_EvalFrameDefault
 py  loop.py:3                    <module>
 
 (spyc)

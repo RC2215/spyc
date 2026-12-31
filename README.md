@@ -26,16 +26,15 @@ It is for Python developers who are curious about what happens beneath their cod
 ## Requirements
 
 - Linux on x86_64, with Docker. Docker Desktop on macOS or Windows is not supported.
-- A CPU and kernel that provide hardware watchpoints. Some virtual machines and emulators do not.
 
-SPyC runs your script with CPython 3.15.3, which the image builds for you.
+SPyC runs your script with CPython 3.15.3, which the image builds for you. It runs the same instructions as any CPython
+3.15.3: the image adds only a check that lets SPyC stop between them.
 
 Limits:
 
 - Only the main thread is followed.
 - Only the script file is stepped: a module next to it runs without stops.
 - The script can import the standard library and the modules next to it, not other packages.
-- A line that runs thousands of instructions, such as a long comprehension, takes seconds to step over.
 - Very deep recursion through C code fails earlier than in a normal Python.
 
 ## Installation
@@ -102,7 +101,6 @@ Each level shows its own panes. C code appears only when you ask for it, with `c
 
 | Problem | What to do |
 |---|---|
-| `Hardware watchpoints are not available on this machine` | The CPU's debug registers are not exposed, as in some virtual machines and emulators. Run on a machine or VM that exposes them |
 | `gdb cannot trace the program: in Docker, add --cap-add=SYS_PTRACE` | Run the image with `--cap-add=SYS_PTRACE`, as the alias does |
 | The first screen is the exit screen | The script did not start, for example because of a syntax error. The script's pane shows the error |
 | A command runs for a long time | The script may be waiting for input in its own pane. Otherwise press Ctrl-C in SPyC's pane: the command stops and the screen shows where the script is |

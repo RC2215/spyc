@@ -61,7 +61,6 @@ class CLocation:
     last_line: int
     parts: tuple[str, ...]  # the instruction's micro-ops, in the eval loop only
     part: str | None        # the current one
-    generated_line: int | None   # the gdb line in generated_cases.c.h, in the eval loop only
     mapped: bool            # False on a scaffolding line
 
 
@@ -117,8 +116,8 @@ The body is the current part's lines from `bytecodes.c`, the current line marked
 - Lines that compile to nothing in this build are dim: DSL lines such as `DEAD(...)`, free-threaded-only blocks,
   `assert`s and statistics ([cases.md](cases.md#compiled-out-lines)). *(3.15)* `bytecodes.c` has 189 DSL lines,
   19 `#ifdef Py_GIL_DISABLED` blocks, 309 `assert(` lines and 88 `STAT_INC(` lines.
-- At a scaffolding line, the body is `generated_cases.c.h` around the line instead, the title
-  names it, and scaffolding lines are drawn in the scaffolding color.
+- At a scaffolding line, the body is the plain copy of `generated_cases.c.h` around the line instead, the title
+  names it, and scaffolding lines are drawn in the scaffolding color ([cases.md](cases.md#c-line-mapping)).
 
 In a C function, the title is `C · Objects/longobject.c:3873 · _PyCompactLong_Add`, and the body is the function's
 lines, at most 15 as a window.
