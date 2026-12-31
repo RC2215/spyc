@@ -208,13 +208,18 @@ class Reader:
 
     # Values
 
+    @staticmethod
+    def count(size: str, argument: int) -> int:
+        """How many stack slots an expression in bytecodes.c means, such as "oparg & 1"."""
+        return eval(size.replace('/', '//'), {'__builtins__': {}}, {'oparg': argument})  # noqa: S307
+
     def effect(self, name: str, argument: int) -> tuple[list[str], list[str]]:
         """The names of the values the instruction takes and leaves, deepest first."""
 
         def expand(items: list[list[str]]) -> list[str]:
             names = []
             for item, size in items:
-                count = eval(size.replace('/', '//'), {'__builtins__': {}}, {'oparg': argument})  # noqa: S307
+                count = self.count(size, argument)
                 label = '' if item == 'unused' else item
                 names += [label if count == 1 else f'{label}[{i}]' if label else '' for i in range(max(count, 0))]
             return names
@@ -243,6 +248,10 @@ class Reader:
         kind, text = self.object_text(bits & MASK)
         count = struct.unpack('<I', read(bits & MASK, 4))[0]
         return kind, text, 'immortal' if count & IMMORTAL else ('borrowed' if bits & 1 else '')
+
+    def slots_text(self, first: gdb.Value, count: int) -> str:
+        """The stack slots that a C pointer points to."""
+        return '[' + ', '.join(self.slot_text(int(first[i]['bits']))[1] for i in range(count)) + ']'
 
     def object_text(self, address: int, limit: int = 60) -> tuple[str, str]:
         try:
@@ -353,7 +362,8 @@ class Reader:
     def call_stack(self, stop: Stop) -> list[tuple[str, str, str]]:
         """Newest first: (c or py, function, place). C and Python functions as they really call each other."""
         rows = []
-        frame = stop.frame
+        # RETURN_VALUE clears the frame before the instruction is over: from there on, its caller is the newest.
+        frame = stop.frame if u64(stop.frame) & MASK else value('(long)spyc_at.tstate->current_frame')
         c_frame = gdb.newest_frame()
         while c_frame is not None and frame and len(rows) < 40:
             name = c_frame.name()

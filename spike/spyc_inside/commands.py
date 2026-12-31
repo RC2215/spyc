@@ -9,11 +9,12 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 
 import gdb
 
-from .dive import OUTSIDE, Diver, in_cpython, lines_of
+from .dive import OUTSIDE, Diver, in_cpython, inside_cpython, lines_of
 from .explain import explain_op
 from .process import EVAL, FINISH, INSTR, LINE, NEXT, RUN, Exited, Interrupted, Process, Stop, u64, value
 from .reader import Reader, clean_repr, hidden_in_stack, real_path, short_path
@@ -361,12 +362,17 @@ class Session:
         file = in_cpython(frame)
         lines = file_lines(sal.symtab.fullname())
         if file == BYTECODES:
-            parts = self.reader.cases.get(self.reader.name_of(self.process.at.op), {}).get('parts', [])
+            name = self.reader.name_of(self.process.at.op)
+            parts = self.reader.cases.get(name, {}).get('parts', [])
             part = next((p for p in parts if p[1] <= sal.line <= p[2]), None)
             title = f'C · {file}:{sal.line} · ' + (f'{part[0]}, part of ' if part else '')
-            title += self.reader.name_of(self.process.at.op)
+            title += name
             first, last = (part[1], part[2] + 1) if part else (sal.line - 8, sal.line + 8)
             view.c = Source(title, lines, sal.line, max(1, first - 1), last)
+            if part:
+                # A part starts at its brace, which can be on a line below its name.
+                start = next(i for i in range(part[1] - 1, 0, -1) if re.search(r'\b(op|inst)\(', lines[i]))
+                view.c_locals = instruction_locals(frame, lines[start : sal.line], self.reader)
             return
         function = frame.function()
         block = gdb.block_for_pc(frame.pc())
@@ -374,7 +380,12 @@ class Session:
             block = block.superblock
         last = max((line for _, line in lines_of(sal.symtab, block.start, block.end)), default=sal.line)
         view.c = Source(f'C · {file}:{sal.line} · {function.name}', lines, sal.line, function.line - 1 or 1, last)
-        view.c_locals = c_locals(frame, sal.line)
+
+        def declared_above(symbol: gdb.Symbol) -> bool:
+            """Below the current line, variables hold leftovers."""
+            return symbol.is_argument or 0 < symbol.line < sal.line
+
+        view.c_locals = c_locals(frame, declared_above, self.reader, {})
 
 
 def terminal_size() -> os.terminal_size:
@@ -409,22 +420,60 @@ def file_lines(path: str) -> list[str]:
     return [line.rstrip('\n') for line in linecache.getlines(path)]
 
 
-def c_locals(frame: gdb.Frame, line: int) -> list[tuple[str, str]]:
-    """Arguments, and the variables declared above the current line. Below it they hold leftovers."""
-    pairs = []
+def c_locals(
+    frame: gdb.Frame, wanted: Callable[[gdb.Symbol], bool], reader: Reader, counts: dict[str, int]
+) -> list[tuple[str, str]]:
+    """
+    The wanted variables, those of the innermost block first.
+
+    :param counts: For the variables that point to stack slots, how many there are.
+    """
+    found: dict[str, str] = {}
     block = frame.block()
     while block is not None:
         for symbol in block:
-            if (symbol.is_argument or (symbol.is_variable and 0 < symbol.line < line)) and len(pairs) < 30:
+            if (symbol.is_argument or symbol.is_variable) and symbol.name not in found and wanted(symbol):
                 try:
-                    text = symbol.value(frame).format_string(max_elements=24, max_depth=1, symbols=False)
+                    value = symbol.value(frame)
+                    if value.type.name == '_PyStackRef':
+                        text = reader.slot_text(int(value['bits']))[1]
+                    elif symbol.name in counts:
+                        text = reader.slots_text(value, counts[symbol.name])
+                    else:
+                        text = value.format_string(max_elements=24, max_depth=1, symbols=False)
                 except (gdb.error, RuntimeError, UnicodeDecodeError):
                     continue
-                pairs.append((symbol.name, ' '.join(clean_repr(text).split())))
+                found[symbol.name] = ' '.join(clean_repr(text).split())
         if block.function:
             break
         block = block.superblock
-    return pairs
+    return list(found.items())
+
+
+def instruction_locals(frame: gdb.Frame, code: list[str], reader: Reader) -> list[tuple[str, str]]:
+    """
+    The variables of an instruction's own C code that have a value.
+
+    :param code: The lines of bytecodes.c from the start of this part of the instruction to the current line.
+    """
+    argument = int(frame.read_var('oparg'))
+    # "op(NAME, (left, args[oparg] -- res))": what is left of the dashes is taken from the value stack at the start.
+    header, _, body = '\n'.join(code[:-1]).partition('{')
+    taken = set(re.findall(r'\w+', header.partition('--')[0]))
+    counts = {name: reader.count(size, argument) for name, size in re.findall(r'(\w+)\[([^]]+)\]', header)}
+
+    written = set(re.findall(r'&(\w+)|\b(\w+)\s*=(?!=)', body))
+    # Slots that the code fills have a pointer from the start, and other functions can fill them.
+    ready = taken.union(*written, counts.keys() & set(re.findall(r'\w+', body)))
+    uses_argument = bool(re.search(r'\boparg\b', '\n'.join(code)))
+
+    def wanted(symbol: gdb.Symbol) -> bool:
+        if symbol.name == 'oparg':
+            return uses_argument
+        # The eval loop has hundreds of variables: the name comes first, because asking for the file takes longer.
+        return symbol.name in ready and inside_cpython(symbol.symtab) in (BYTECODES, GENERATED)
+
+    return c_locals(frame, wanted, reader, counts)
 
 
 def lines_with_code(path: str) -> list[int]:

@@ -86,7 +86,7 @@ Enter repeats the last command. Ctrl-C stops a script that runs too long. Everyt
 - Only the main thread is followed. `python -m` and `python -c` are not supported.
 - The script prints to a file, so `sys.stdout.isatty()` is False. `input()` works.
 - CPython is built without optimization, so do not measure speed with it.
-- C variables that have no value yet show whatever was in memory.
+- C variables that have no value yet, or no longer have one, can show whatever was in memory.
 - The one-line explanations are samples, and cover the common instructions only.
 - Third-party packages have to be importable by this CPython 3.15: the image has none.
 
