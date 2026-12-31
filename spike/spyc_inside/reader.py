@@ -16,6 +16,7 @@ from .dive import INSIDE, in_cpython, judge, name_at
 from .process import EVAL, INTERNAL, OWNED_BY_INTERPRETER, Stop, read, u64, value
 
 MASK = ~3
+LOCAL = 200  # characters of a variable: the screen cuts them to its width
 IMMORTAL = 1 << 31
 
 
@@ -264,17 +265,19 @@ class Reader:
             hidden = {'function', 'type', 'module', 'builtin_function_or_method'}
             for key, item in self.lib.PyDictObjectPtr.from_pyobject_ptr(names).iteritems():
                 name = str(key.proxyval(set()))
-                kind, text = self.object_text(int(item._gdbval), 40)
-                if not name.startswith('__') and kind not in hidden:
+                if name.startswith('__'):
+                    continue
+                kind, text = self.object_text(int(item._gdbval), LOCAL)
+                if kind not in hidden:
                     pairs.append((name, text))
             return pairs
         base = stop.frame + self._offset('localsplus')
         for i, bits in enumerate(struct.unpack(f'<{code.local_count}Q', read(base, 8 * code.local_count))):
             if bits & MASK:
-                kind, text = self.object_text(bits & MASK, 40)
+                kind, text = self.object_text(bits & MASK, LOCAL)
                 if kind == 'cell':
                     inside = value(f'(long)((PyCellObject *){bits & MASK})->ob_ref')
-                    text = self.object_text(inside, 40)[1] if inside else 'not set'
+                    text = self.object_text(inside, LOCAL)[1] if inside else 'not set'
                 pairs.append((code.local_names[i], text))
         return pairs
 

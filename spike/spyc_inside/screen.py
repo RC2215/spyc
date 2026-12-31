@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import textwrap
 from dataclasses import dataclass, field
+from functools import cache
 
 COLORS = {'title': '1;36', 'now': '1;33', 'dim': '2', 'used': '31', 'new': '32', 'message': '1;35', 'error': '1;31'}
 KEYS = {
@@ -88,6 +89,7 @@ class Painter:
                 out.append(f' {number:5}  {self.highlight(text, language)}')
         return out
 
+    @cache
     def highlight(self, text: str, language: str) -> str:
         if not self.color:
             return text
@@ -100,47 +102,65 @@ class Painter:
         lexer = (PythonLexer if language == 'python' else CLexer)(stripnl=False, ensurenl=False)
         return highlight(text, lexer, TerminalFormatter()).rstrip('\n')
 
-    def pairs(self, label: str, pairs: list[tuple[str, str]]) -> list[str]:
-        return [self.cut(f'{label}: ' + ', '.join(f'{name} = {text}' for name, text in pairs))] if pairs else []
+    def variables(self, title: str, pairs: list[tuple[str, str]], limit: int) -> list[str]:
+        """A window with one variable in each line."""
+        if not pairs or not limit:
+            return []
+        width = min(24, max(len(name) for name, _ in pairs[:limit]))
+        return [self.title(title), *self.first([self.cut(f'  {name:{width}} = {text}') for name, text in pairs], limit)]
+
+    def first(self, rows: list[str], limit: int) -> list[str]:
+        """The first rows, and how many there are after them."""
+        if len(rows) <= limit + 1:
+            return rows
+        return [*rows[:limit], self.paint('dim', f'  and {len(rows) - limit} more')]
 
     def draw(self, view: View) -> str:
         """The screen at its full size, or with smaller windows until it fits the terminal."""
-        sizes = [(7, 12, 15, 6), (5, 9, 11, 5), (3, 7, 9, 4), (3, 5, 7, 3), (1, 3, 5, 2), (1, 1, 3, 1)]
+        sizes = [
+            (7, 12, 15, 6, 12),
+            (5, 9, 11, 5, 8),
+            (3, 7, 9, 4, 6),
+            (3, 5, 7, 3, 4),
+            (3, 5, 5, 2, 3),
+            (1, 3, 5, 2, 2),
+            (1, 1, 3, 1, 1),
+        ]
         for size in sizes:
             lines = self.lines(view, *size)
             if not self.height or len(lines) <= self.height - 2:
                 break
         return '\n'.join(lines)
 
-    def lines(self, view: View, python_rows: int, op_rows: int, c_rows: int, short: int) -> list[str]:
+    def lines(self, view: View, python_rows: int, op_rows: int, c_rows: int, short: int, variables: int) -> list[str]:
         out: list[str] = []
         if view.python:
             out += self.source(view.python, python_rows if view.level != 'c' else min(python_rows, 3), 'python')
-            out += self.pairs('locals', view.locals)
+            # Beside C code the C variables matter more, and on a small terminal there is no room for both.
+            out += self.variables('Locals', view.locals, variables if view.level != 'c' else variables // 3)
         if view.ops and view.level != 'python':
             out += [self.title('Bytecode'), *self.bytecode(view, op_rows)]
         if view.c:
             out += self.source(view.c, c_rows, 'c')
-            out += self.pairs('C locals', view.c_locals)
+            out += self.variables('C locals', view.c_locals, variables)
         if view.values and view.level != 'python':
             out += [self.title('Value stack, top first'), *self.value_rows(view.values, short + 2)]
         if view.stack:
             out.append(self.title('Call stack, newest first'))
-            shown = view.stack[:short]
-            out += [self.cut(f'  {kind:2}  {name:34} {place}') for kind, name, place in shown]
-            if len(view.stack) > short:
-                out.append(self.paint('dim', f'      and {len(view.stack) - short} more'))
+            out += self.first([self.cut(f'  {kind:2}  {name:34} {place}') for kind, name, place in view.stack], short)
         if view.output:
             out += [self.title('Output'), *(self.cut(line) for line in view.output[-short:])]
         out.append('')
         if view.message:
             out += [self.paint('message', self.cut(view.message))]
         if view.level in KEYS:
-            out += self.wrap(KEYS[view.level] + ' · Enter repeats · help spyc · q quits')
+            out += self.wrap(KEYS[view.level] + ' · Enter repeats · help · q quits')
         return out
 
     def bytecode(self, view: View, rows: int) -> list[str]:
         at = next(i for i, op in enumerate(view.ops) if op[0])
+        # On a small terminal the room goes to the C code.
+        brief = view.level == 'c' and rows < 7
         if view.level == 'c':
             rows = 1
         first = max(0, min(at - rows // 2, len(view.ops) - rows))
@@ -150,22 +170,22 @@ class Painter:
             out.append(self.paint('now', text) if current else text)
         if len(view.ops) > rows > 1:
             out.append(self.paint('dim', f'   {len(view.ops)} instructions in this line'))
+        if brief:
+            return out
         out += [self.cut(line) for line in view.callee]
         return out + self.wrap(view.explain)
 
     def value_rows(self, values: list[tuple[str, str, str, str, str]], limit: int) -> list[str]:
         out = []
-        for mark, name, kind, text, note in values[:limit]:
+        for mark, name, kind, text, note in values:
             sign = {'used': '←', 'new': '+'}.get(mark, ' ')
             row = self.cut(f'{sign} {name:16} {kind:14} {text}' + (f'   ({note})' if note else ''))
             out.append(self.paint(mark, row) if mark else row)
-        if len(values) > limit:
-            out.append(self.paint('dim', f'  and {len(values) - limit} more'))
         marks = {row[0] for row in values[:limit]}
         legend = [
             text for mark, text in (('used', '← this instruction uses it'), ('new', '+ just pushed')) if mark in marks
         ]
-        return out + ([self.paint('dim', '  ' + ' · '.join(legend))] if legend else [])
+        return self.first(out, limit) + ([self.paint('dim', '  ' + ' · '.join(legend))] if legend else [])
 
 
 def plain(text: str) -> str:

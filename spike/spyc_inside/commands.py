@@ -364,13 +364,12 @@ def c_locals(frame: gdb.Frame, line: int) -> list[tuple[str, str]]:
     block = frame.block()
     while block is not None:
         for symbol in block:
-            if (symbol.is_argument or (symbol.is_variable and 0 < symbol.line < line)) and len(pairs) < 8:
+            if (symbol.is_argument or (symbol.is_variable and 0 < symbol.line < line)) and len(pairs) < 30:
                 try:
                     text = symbol.value(frame).format_string(max_elements=24, max_depth=1, symbols=False)
                 except (gdb.error, RuntimeError, UnicodeDecodeError):
                     continue
-                text = ' '.join(clean_repr(text).split())
-                pairs.append((symbol.name, text if len(text) < 60 else text[:59] + '…'))
+                pairs.append((symbol.name, ' '.join(clean_repr(text).split())))
         if block.function:
             break
         block = block.superblock
