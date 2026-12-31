@@ -27,6 +27,8 @@ mkdir -p "$data/image"
 cp -R "$here"/{Dockerfile,build.sh,cpython,spyc,spyc_inside} "$data/image"
 (cd "$data/image" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12) > "$data/version"
 cp "$here/spyc-host" "$data/spyc"
+mkdir "$data/demo"
+cp "$here"/{demo/guide.py,examples/getcwd.py} "$data/demo" # not in the image, so that a change here does not rebuild it
 ln -sfn "$data/spyc" "$bin/spyc"
 
 if [[ -e /.dockerenv || -e /run/.containerenv ]]; then
@@ -36,7 +38,7 @@ if [[ -e /.dockerenv || -e /run/.containerenv ]]; then
 fi
 "$data/spyc" --build || fail 'the image is not ready. Solve the problem above and run install.sh again'
 
-echo "Installed $bin/spyc. Try: spyc $here/examples/getcwd.py"
+echo "Installed $bin/spyc. Try: spyc --demo"
 if [[ :$PATH: != *":$bin:"* ]]; then
     echo
     echo "$bin is not in your PATH. Run this line, and add it to ~/.bashrc or to your shell's own startup file:"

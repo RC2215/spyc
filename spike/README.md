@@ -42,8 +42,10 @@ SPYC_HOME=~/spyc-home spyc/spike/spyc my_script.py
 
 ## Try this first
 
-`examples/getcwd.py` calls `os.getcwd()`, a function that is written in C. From the `spyc/spike/examples` directory
-run `spyc getcwd.py` and type:
+`spyc --demo` runs a guided session. Under each screen it says what you see and what to type next. You
+can also type anything else, and `again` starts over.
+
+The script is `examples/getcwd.py`, which calls `os.getcwd()`, a function that is written in C. These are the steps:
 
 | Type | What you see |
 |---|---|
@@ -54,6 +56,7 @@ run `spyc getcwd.py` and type:
 | Enter | The line where CPython calls the C library: `cwd = getcwd(buf, buflen);` |
 | Enter | The system call that the C library makes |
 | `pn` | Back in Python, on the next line |
+| `pc` | The script runs to its end, and you see what it printed |
 
 `examples/exists.py` is the other case: `os.path.exists` is written in Python. `cdv` at its `CALL` enters it, and from
 there you can go on to the C of `os.stat`.
@@ -97,4 +100,5 @@ Enter repeats the last command. Ctrl-C stops a script that runs too long. Everyt
 | `cpython/` | What SPyC adds to CPython before building it: a check at each instruction, and line numbers of `bytecodes.c` |
 | `install.sh`, `spyc-host` | The installer, and the `spyc` command that it installs, which runs the image |
 | `spyc`, `spyc_inside/` | The launcher inside the image, and the part that runs inside gdb |
+| `demo/` | The guide of `spyc --demo` |
 | `experiments/` | The alternatives that were measured. See [its README](experiments/README.md) |
