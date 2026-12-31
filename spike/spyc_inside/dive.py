@@ -30,27 +30,32 @@ PASS_ON = re.compile(
       | \w+_StackRef(Steal|Borrow|Snew)? | \w+_StackRefSteal\w* | _PyEval_EvalFrame(Default)?""",
     re.VERBOSE,
 )
-# Memory, reference counts, the GIL, thread state and checks: the same in every call, and never the answer.
+# Memory, reference counts, the GIL, thread state and checks: the same in every call.
+# A name belongs here only if no builtin does its work in it. So `PyThread_` is not enough: a thread is started by
+# PyThread_start_joinable_thread. Keep each pattern as narrow as that.
 BACKGROUND = re.compile(
-    r"""PyEval_(Save|Restore|Acquire|Release)Thread | _PyEval_(AcquireLock|ReleaseLock|SetSwitchInterval)
-      | (drop|take|create)_gil\w* | _?PyThread(State)?_\w+ | tstate_\w+ | current_fast_\w+ | _?PyGILState_\w+
+    r"""PyEval_(Save|Restore|Acquire|Release)Thread | _PyEval_(AcquireLock|ReleaseLock)
+      | (drop|take|create)_gil\w* | _?PyThreadState_\w+ | tstate_\w+ | current_fast_\w+ | _?PyGILState_\w+
+      | PyThread_(get_thread_ident(_ex)?|tss_\w+|acquire_lock\w*|release_lock|allocate_lock|free_lock|ParseTimeoutArg)
       | _?PyMem_\w+ | _?PyObject_(Malloc|Calloc|Realloc|Free|New|NewVar|Init|InitVar|ClearWeakRefs) | _?PyObject_GC_\w+
-      | _Py_(Dealloc|NewReference|NewReferenceNoTotal|MergeZeroLocalRefcount|DecRef|IncRef|SetImmortal|ForgetReference)
-      | _?Py_(DecRef|IncRef) | _Py_(Enter|Leave|Check|Reached)Recursi\w+ | _Py_ReachedRecursionLimit\w*
+      | _Py_(Dealloc|NewReference|NewReferenceNoTotal|MergeZeroLocalRefcount|SetImmortal|ForgetReference)
+      | _?Py_(DecRef|IncRef) | _Py_(Enter|Leave|Check|Reached)Recursi\w+
       | _Py_CheckFunctionResult | _Py_HandlePending | check_periodics\w* | cfunction_check_kwargs
       | _?PyErr_(Occurred|Clear|GetRaisedException|SetRaisedException|CheckSignals\w*) | _PyObjectArray_\w+
-      | _?PyMutex_\w+ | _?PyCriticalSection\w* | _?PyRecursiveMutex_\w+ | _Py_FatalError\w* | _?PyUnicode_New
-      | _PyType_AllocNoTrack | _?PyType_GenericAlloc | _?PyArg_\w+ | _PyStack_\w+ | PyDTrace\w* | gc_\w+
-      | _PyFrame_\w+ | _PyThreadState_\w+ | _PyInterpreterFrame_\w+ | _PyEval_FrameClearAndPop | _Py_EnsureFuncTstateNotNULL
+      | _?PyMutex_(Lock|LockFast|LockFlags|Unlock|IsLocked) | _?PyCriticalSection\w*
+      | _PyRecursiveMutex_(Lock|Unlock|IsLockedByCurrentThread) | _Py_FatalError\w* | _?PyUnicode_New
+      | _PyType_AllocNoTrack | _?PyType_GenericAlloc | _?PyArg_\w+ | _PyStack_\w+ | PyDTrace\w*
+      | gc_(alloc|list_\w+|(get|set|reset)_refs|decref|(is|clear)_collecting)
+      | _PyFrame_(?!GetLocals$)\w+ | _PyEval_FrameClearAndPop | _Py_EnsureFuncTstateNotNULL
       | _PyLong_(ExactDealloc|DigitCount) | \w+_dealloc | PyCode_Addr2Line | _PyEvalFramePushAndInit\w*
-      | _Py_Specialize_\w+ | _?PyFreeList\w* | _PyFreeList_\w+ | maybe_freelist\w* | _Py_atomic\w*""",
+      | _Py_Specialize_\w+ | _?PyFreeList\w* | maybe_freelist\w* | _Py_atomic\w*""",
     re.VERBOSE,
 )
 # C library functions that only move memory or support C itself.
 LIBRARY_BACKGROUND = re.compile(
-    r'_*(mem\w+|wmem\w+|str\w+|wcs\w+|malloc|calloc|realloc|free|pthread\w+|errno_location|h_errno_location|ctype\w+'
-    r'|v?sn?printf\w*|stack_chk_fail|abort|assert_fail|sem_\w+|setjmp|sigsetjmp|longjmp|tls_get_addr|\w+_chk'
-    r'|isoc\d+_\w+|localeconv|setlocale|nl_langinfo|sched_yield)'
+    r'_*(w?mem(cpy|move|set|cmp)|(str|wcs)(n?len|n?cmp|n?cpy|n?cat|r?chr|dup|c?spn|pbrk|str|tok(_r)?)'
+    r'|malloc|calloc|realloc|free|pthread_(mutex|cond|condattr|attr|key)_\w+|pthread_(self|[gs]etspecific|getattr_np)'
+    r'|(h_)?errno_location|ctype_\w+|v?sn?printf|assert_fail|setjmp|sigsetjmp|longjmp|tls_get_addr)(_chk)?|__stack_chk_fail'
 )
 CALL = re.compile(r'callq?\s+(.*)')
 MAX_STOPS = 3000
@@ -111,9 +116,11 @@ def judge(name: str, file: str) -> int:
         if not name or LIBRARY_BACKGROUND.fullmatch(name):
             return SKIP
         return OUTSIDE
+    if '/clinic/' in file:
+        return INSIDE
     if BACKGROUND.fullmatch(name) or name in INTERNAL:
         return SKIP
-    if PASS_ON.fullmatch(name) or '/clinic/' in file or file.startswith('Include/'):
+    if PASS_ON.fullmatch(name) or file.startswith('Include/'):
         return INSIDE
     return LAND
 
@@ -170,12 +177,19 @@ class Diver:
     """
     :param process: The program.
     :param code_of_op: Gives the machine code ranges of an opcode's own C code in the eval loop.
+    :ivar asked: The addresses of the C functions that the current instruction was asked to call.
     """
 
     def __init__(self, process: Process, code_of_op) -> None:
         self.process = process
         self.code_of_op = code_of_op
         self.outside = 0
+        self.asked: set[int] = set()
+
+    def _judge(self, address: int, name: str, file: str) -> int:
+        """What to do with a call. The function that the script itself calls is never skipped."""
+        verdict = judge(name, file)
+        return LAND if verdict == SKIP and address in self.asked else verdict
 
     def _calls(self, frame: gdb.Frame) -> list[tuple[int, str]]:
         if frame.name() == EVAL:
@@ -196,7 +210,7 @@ class Diver:
             frames.append(frame)
             for address, operand in self._calls(frame):
                 target = static_target(operand)
-                if address not in points and (target is None or worth_a_look(target)):
+                if address not in points and (target is None or target in self.asked or worth_a_look(target)):
                     points[address] = (gdb.Breakpoint(f'*{address}', internal=True), operand)
 
         frame = gdb.newest_frame()
@@ -228,7 +242,7 @@ class Diver:
                 if (target := target_of(point[1])) is None:
                     continue
                 name, file = name_at(target)
-                verdict = judge(name, file)
+                verdict = self._judge(target, name, file)
                 if verdict == OUTSIDE:
                     self.outside = frame.pc()
                     return Landing(OUTSIDE, name)

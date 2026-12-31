@@ -12,7 +12,7 @@ from pathlib import Path
 
 import gdb
 
-from .dive import INSIDE, in_cpython, judge
+from .dive import INSIDE, in_cpython, judge, name_at
 from .process import EVAL, INTERNAL, OWNED_BY_INTERPRETER, Stop, read, u64, value
 
 MASK = ~3
@@ -282,26 +282,48 @@ class Reader:
 
     def callee(self, stop: Stop, name: str, argument: int) -> Callee | None:
         """What a call instruction is about to run, read before it runs."""
-        base = self.base_of(name)
-        if base not in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX'):
-            return None
+        address = self._callable(stop, name, argument)
+        return self.describe(address) if address else None
+
+    def c_functions_called(self, stop: Stop, name: str, argument: int) -> set[int]:
+        """The address of the C function that a call instruction is about to run, and of the one it wraps, if any."""
+        address = self._callable(stop, name, argument)
+        if not address or (table := self._method_table(address, self.object_text(address)[0])) is None:
+            return set()
+        entry = int(table['ml_meth'])
+        symbol = self._implementation(entry)
+        return {entry, int(symbol.value().address)} if symbol else {entry}
+
+    def _callable(self, stop: Stop, name: str, argument: int) -> int:
+        """The object that a call instruction is about to call, or 0. For a bound method, the function in it."""
+        if self.base_of(name) not in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX'):
+            return 0
         slots = self.raw_stack(stop)
         taken = len(self.effect(name, argument)[0])
-        if taken > len(slots) or not slots[-taken] & MASK:
-            return None
-        return self.describe(slots[-taken] & MASK)
+        address = slots[-taken] & MASK if taken <= len(slots) else 0
+        while address and self.object_text(address)[0] == 'method':
+            address = value(f'(long)((PyMethodObject *){address})->im_func')
+        return address
 
-    def describe(self, address: int) -> Callee | None:
+    @staticmethod
+    def _method_table(address: int, kind: str) -> gdb.Value | None:
+        """The PyMethodDef of a function that is written in C."""
+        if kind == 'builtin_function_or_method':
+            return gdb.parse_and_eval(f'((PyCFunctionObject *){address})->m_ml')
+        if kind == 'method_descriptor':
+            return gdb.parse_and_eval(f'((PyMethodDescrObject *){address})->d_method')
+        return None
+
+    def describe(self, address: int) -> Callee:
         kind, text = self.object_text(address)
-        if kind == 'method':
-            return self.describe(value(f'(long)((PyMethodObject *){address})->im_func'))
-        if kind in ('builtin_function_or_method', 'method_descriptor'):
-            method = '->m_ml' if kind[0] == 'b' else '->d_method'
-            struct_name = 'PyCFunctionObject' if kind[0] == 'b' else 'PyMethodDescrObject'
-            table = gdb.parse_and_eval(f'(({struct_name} *){address}){method}')
-            name, file = self.implementation(int(table['ml_meth']))
+        if (table := self._method_table(address, kind)) is not None:
+            entry = int(table['ml_meth'])
+            if symbol := self._implementation(entry):
+                place = f'{symbol.name}  {short_path(symbol.symtab.filename)}:{symbol.line}'
+            else:
+                place = name_at(entry)[0]
             doc = table['ml_doc'].string() if int(table['ml_doc']) else ''
-            return Callee(table['ml_name'].string(), 'C', f'{name}  {file}', first_sentence(doc))
+            return Callee(table['ml_name'].string(), 'C', place, first_sentence(doc))
         if kind == 'function':
             function = gdb.parse_and_eval(f'(PyFunctionObject *){address}')
             code = self.code(int(function['func_code']))
@@ -315,16 +337,13 @@ class Reader:
         return Callee(f'an object of type {kind}', '?')
 
     @cache
-    def implementation(self, address: int) -> tuple[str, str]:
-        """A C function and its place. A generated argument-parsing wrapper gives the function it wraps."""
+    def _implementation(self, address: int) -> gdb.Symbol | None:
+        """The C function at an address. A generated argument-parsing wrapper gives the function it wraps."""
         block = gdb.block_for_pc(address)
-        if not block or not block.function:
-            return gdb.execute(f'info symbol {address}', to_string=True).split(' ')[0], ''
-        symbol = block.function
-        if '/clinic/' in symbol.symtab.filename:
-            wrapped = gdb.lookup_static_symbol(f'{symbol.name}_impl') or symbol
-            symbol = wrapped
-        return symbol.name, f'{short_path(symbol.symtab.filename)}:{symbol.line}'
+        symbol = block.function if block else None
+        if symbol and '/clinic/' in symbol.symtab.filename:
+            return gdb.lookup_static_symbol(f'{symbol.name}_impl') or symbol
+        return symbol
 
     # Stacks
 

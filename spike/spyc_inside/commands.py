@@ -139,6 +139,7 @@ class Session:
 
     def _begin_instruction(self) -> None:
         self._remember()
+        self.diver.asked = self.reader.c_functions_called(self.process.at, *self.last_op[self.process.at.frame])
         self.process.arm()
         self.process.leave_hook()
 

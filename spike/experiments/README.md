@@ -35,6 +35,9 @@ library. It depends on x86-64 assembly, computed gotos and `-O0` stack offsets, 
 | `-finstrument-functions` (`instrumented.py`) | 136 functions entered, `getcwd` itself not among them. Python runs 3 times slower | |
 | Breakpoints on the calls of the current function (`../spyc_inside/dive.py`) | 5 landings, `getcwd` and its system call included, 4 to 77 ms each | Skipped calls run at full speed |
 
+The skip lists of `dive.py` are written by hand, so `skiplists.py` checks them: of the 2,385 C functions that Python code
+can call directly, 18 were skipped by name at first, all of them in `gc`, and none are now. Run it again for each CPython version.
+
 ## Is the run unchanged
 
 `fuzz.py` runs random command sequences on 9 scripts and compares what the script printed with a run without SPyC.
