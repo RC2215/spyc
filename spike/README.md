@@ -10,7 +10,7 @@ The product is written from the specs and the findings, not from this directory.
 You need Docker on x86-64 Linux. The build compiles CPython 3.15.3, which takes a few minutes. The image is about 460 MB.
 
 ```bash
-git clone -b claude/spike-mvp https://github.com/rc2215/spyc
+git clone -b claude/spike-mvp REPOSITORY_URL spyc     # the address under the Code button on GitHub
 spyc/spike/install.sh
 ```
 
