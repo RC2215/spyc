@@ -254,7 +254,7 @@ class Reader:
             text = self.lib.PyObjectPtr.from_pyobject_ptr(pointer).get_truncated_repr(limit)
         except Exception:  # noqa: BLE001 - an object under construction can be unreadable
             text = f'<{name}>'
-        text = clean_repr(text).replace('...(truncated)', '…')
+        text = clean_repr(text).replace('...(truncated)', '...')
         return name.rpartition('.')[2], text.replace('\n', '\\n')
 
     def locals(self, stop: Stop) -> list[tuple[str, str]]:

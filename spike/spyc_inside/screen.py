@@ -1,4 +1,8 @@
-"""Draws one screen. Only text in, text out: no gdb here."""
+"""
+Draws one screen. Only text in, text out: no gdb here.
+
+The marks are ASCII, because a console font can lack any other arrow.
+"""
 
 from __future__ import annotations
 
@@ -68,7 +72,7 @@ class Painter:
     def cut(self, text: str, width: int | None = None) -> str:
         width = width or self.width
         text = text.expandtabs(4)
-        return text if len(text) <= width else text[: max(1, width - 1)] + '…'
+        return text if len(text) <= width else text[: max(1, width - 3)] + '...'
 
     def title(self, text: str) -> str:
         text = self.cut(text, self.width - 4)
@@ -82,11 +86,11 @@ class Painter:
         first = max(source.first, min(source.now - rows // 2, last - rows + 1))
         out = [self.title(source.title)]
         for number in range(first, min(first + rows, last + 1)):
-            text = self.cut(source.lines[number - 1], self.width - 8)
+            text = self.cut(source.lines[number - 1], self.width - 9)
             if number == source.now:
-                out.append(self.paint('now', f'▶{number:5}  {text}'))
+                out.append(self.paint('now', f'->{number:5}  {text}'))
             else:
-                out.append(f' {number:5}  {self.highlight(text, language)}')
+                out.append(f'  {number:5}  {self.highlight(text, language)}')
         return out
 
     @cache
@@ -166,7 +170,7 @@ class Painter:
         first = max(0, min(at - rows // 2, len(view.ops) - rows))
         out = []
         for current, name, argument, note in view.ops[first : first + rows]:
-            text = self.cut(f'{"▶" if current else " "}  {name:28} {argument:24} {note}'.rstrip())
+            text = self.cut(f'{"->" if current else "  "} {name:28} {argument:24} {note}'.rstrip())
             out.append(self.paint('now', text) if current else text)
         if len(view.ops) > rows > 1:
             out.append(self.paint('dim', f'   {len(view.ops)} instructions in this line'))
@@ -178,12 +182,12 @@ class Painter:
     def value_rows(self, values: list[tuple[str, str, str, str, str]], limit: int) -> list[str]:
         out = []
         for mark, name, kind, text, note in values:
-            sign = {'used': '←', 'new': '+'}.get(mark, ' ')
-            row = self.cut(f'{sign} {name:16} {kind:14} {text}' + (f'   ({note})' if note else ''))
+            sign = {'used': '<-', 'new': '+'}.get(mark, '')
+            row = self.cut(f'{sign:2} {name:16} {kind:14} {text}' + (f'   ({note})' if note else ''))
             out.append(self.paint(mark, row) if mark else row)
         marks = {row[0] for row in values[:limit]}
         legend = [
-            text for mark, text in (('used', '← this instruction uses it'), ('new', '+ just pushed')) if mark in marks
+            text for mark, text in (('used', '<- this instruction uses it'), ('new', '+ just pushed')) if mark in marks
         ]
         return self.first(out, limit) + ([self.paint('dim', '  ' + ' · '.join(legend))] if legend else [])
 
