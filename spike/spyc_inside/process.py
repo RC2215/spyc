@@ -139,7 +139,7 @@ class Process:
 
     @staticmethod
     def at_hook() -> bool:
-        return gdb.newest_frame().name() == 'spyc_stop'
+        return gdb.newest_frame().name() in INTERNAL
 
     def take(self) -> Stop:
         """Read the hook's report of the instruction the process stopped at."""

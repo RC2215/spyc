@@ -247,18 +247,16 @@ class Diver:
         """
         From a function's first machine instruction to its first line.
 
-        gdb's own step analyses the prologue and can run away in a function whose body starts with a label.
+        gdb's own step analyses the prologue and can run away in a function whose body starts with a label. The
+        prologue can jump, so the next line in the machine code is not always the next one to run.
         """
-        here = gdb.newest_frame()
-        end = gdb.block_for_pc(here.pc()).end
-        sal = here.find_sal()
-        lines = [pc for pc, line in lines_of(sal.symtab, here.pc(), end) if line != sal.line]
-        if lines:
-            stop = gdb.Breakpoint(f'*{lines[0]}', internal=True)
-            try:
-                self.process.resume()
-            finally:
-                stop.delete()
+        frame = gdb.newest_frame()
+        line = frame.find_sal().line
+        while frame.find_sal().line == line:
+            if re.match('call|ret', frame.architecture().disassemble(frame.pc())[0]['asm']):
+                return
+            gdb.execute('stepi', to_string=True)
+            frame = gdb.newest_frame()
 
     def enter_kernel(self) -> str | None:
         """From a call that leaves CPython, run to its system call and return its name, or None if it made none."""
