@@ -1,0 +1,27 @@
+#!/bin/bash
+# Builds the CPython that SPyC looks into: build.sh DIRECTORY
+# Needs gcc, make, python3 (3.11 or newer), curl and the development packages listed in the Dockerfile.
+set -euo pipefail
+version=3.15.3
+home=$(mkdir -p "$1" && cd "$1" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+
+mkdir -p "$home/cpython"
+curl -fsSL "https://github.com/python/cpython/archive/refs/tags/v$version.tar.gz" |
+    tar -xz --strip-components=1 -C "$home/cpython"
+python3 "$here/cpython/prepare.py" "$home/cpython"
+
+cd "$home/cpython"
+echo 'Building CPython, a few minutes. The log is build.log'
+{
+    ./configure --prefix="$home/python" CFLAGS='-O0 -g3'
+    make -j"$(nproc)"
+    make install
+} > "$home/build.log" 2>&1 || { tail -30 "$home/build.log"; exit 1; }
+"$home/python/bin/python3.15" "$here/cpython/tables.py" "$home/cpython/spyc_tables.json"
+
+# The sources stay for gdb, the built files go.
+find . \( -name '*.o' -o -name '*.a' -o -name '*.so' \) -delete
+rm -rf python Programs/_freeze_module _bootstrap_python build Lib/test "$home/python/lib/python3.15/test"
+rm -f "$home"/python/lib/libpython*.a "$home"/python/lib/python3.15/config-*/libpython*.a
+echo "Done. Run: SPYC_HOME=$home $here/spyc SCRIPT"
