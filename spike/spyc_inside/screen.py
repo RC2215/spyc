@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 
 # Colors by number and not by name (31, 1;33), because each terminal draws the names in colors of its own.
@@ -20,12 +20,19 @@ COLORS = {
     'line': '38;5;75',  # lighter, because a thin line looks darker than a letter
     'mark': BLUE,
     'now': YELLOW,
+    'name': '1',
     'dim': '38;5;245',
     'used': '38;5;203',
     'new': '38;5;77',
     'message': '1;38;5;176',
     'error': '1;38;5;203',
 }
+LOGO = (
+    ('mark', r'  /\  ', 'name', ''),
+    ('mark', r' //\\ ', 'name', 'SPyC'),
+    ('now', r' \\// ', 'dim', 'More than Python, less than C.'),
+    ('now', r'  \/  ', 'name', ''),
+)
 KEYS = {
     'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
     'bytecode': 'on next instruction · cdv into the C function · cn its C line by line · pn next Python line',
@@ -55,6 +62,7 @@ class Source:
 @dataclass
 class View:
     level: str
+    logo: bool = False
     python: Source | None = None
     locals: list[tuple[str, str]] = field(default_factory=list)
     ops: list[tuple[bool, str, str, str]] = field(default_factory=list)
@@ -138,7 +146,7 @@ class Painter:
         return [*rows[:limit], self.paint('dim', f'  and {len(rows) - limit} more')]
 
     def draw(self, view: View) -> str:
-        """The screen at its full size, or with smaller windows until it fits the terminal."""
+        """The screen at its full size, or with smaller windows until it fits the terminal, or without the logo."""
         sizes = [
             (7, 12, 15, 6, 12),
             (5, 9, 11, 5, 8),
@@ -151,11 +159,13 @@ class Painter:
         for size in sizes:
             lines = self.lines(view, *size)
             if not self.height or len(lines) <= self.height - 2:
-                break
-        return '\n'.join(lines)
+                return '\n'.join(lines)
+        return self.draw(replace(view, logo=False)) if view.logo else '\n'.join(lines)
 
     def lines(self, view: View, python_rows: int, op_rows: int, c_rows: int, short: int, variables: int) -> list[str]:
         out: list[str] = []
+        if view.logo:
+            out += [f'{self.paint(half, shape)}  {self.paint(kind, text)}'.rstrip() for half, shape, kind, text in LOGO]
         if view.python:
             out += self.source(view.python, python_rows if view.level != 'c' else min(python_rows, 3), 'python')
             # Beside C code the C variables matter more, and on a small terminal there is no room for both.

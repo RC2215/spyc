@@ -66,6 +66,7 @@ class Session:
         self.level = 'python'
         self.message = ''
         self.moved = False
+        self.logo = clear  # only on the first screen
         self.drawn: View | None = None  # since the last prompt
         self.at_prompt: View | None = None  # right above the prompt, while gdb waits there
         self.drawn_stop: Stop | None = None
@@ -260,6 +261,7 @@ class Session:
 
     def show(self) -> None:
         self.drawn = self.view()
+        self.drawn.logo, self.logo = self.logo, False
         self.draw(self.drawn)
         self.message = ''
         self.moved = False
