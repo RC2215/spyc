@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import linecache
 import os
-import shutil
+import re
 import subprocess
 import sys
+import time
 from contextlib import suppress
 
 import gdb
@@ -20,13 +22,14 @@ from .screen import Painter, Source, View, plain
 TAIL = 1 << 16  # bytes of output that a screen reads
 GENERATED = 'Python/generated_cases_plain.c.h'
 BYTECODES = 'Python/bytecodes.c'
+PROMPT = '(spyc) '
 HELP = """\
 SPyC shows your script at three depths. Every command moves the program and draws the screen again.
 
   Python    pn   pystep      run to the next line, into functions too
             po   pynext      run to the next line of this function
             pf   pyfinish    run until this function returns
-            pb N pybreak     stop at line N (or FILE:N)
+            pb   pybreak     stop at a line: pb N, or pb FILE:N
             pc   pycontinue  run to the next breakpoint, or to the end
   Bytecode  on   opstep      run to the next bytecode instruction
   C         cdv  cdive       go into the next C function that this instruction calls,
@@ -39,7 +42,8 @@ SPyC shows your script at three depths. Every command moves the program and draw
             q                quit
 
 Enter repeats the last command. Ctrl-C stops a script that runs too long.
-Everything else you type is a gdb command: "bt" shows the full C stack, "p NAME" a C variable."""
+Everything else you type is a gdb command: "bt" shows the full C stack, "p NAME" a C variable.
+"help NAME" explains one of them, and "help gdb" lists them."""
 
 
 class Session:
@@ -61,6 +65,8 @@ class Session:
         self.level = 'python'
         self.message = ''
         self.moved = False
+        self.drawn: View | None = None  # since the last prompt
+        self.at_prompt: View | None = None  # right above the prompt, while gdb waits there
         self.drawn_stop: Stop | None = None
         self.snapshot: dict = {}
         self.last_op: dict[int, tuple[str, int]] = {}
@@ -252,13 +258,30 @@ class Session:
     # Drawing
 
     def show(self) -> None:
-        if self.clear:
-            sys.stdout.write('\033[H\033[2J\033[3J')
-            size = shutil.get_terminal_size()
-            self.painter.width, self.painter.height = min(size.columns, 130), size.lines
-        print(self.painter.draw(self.view()))
+        self.drawn = self.view()
+        self.draw(self.drawn)
         self.message = ''
         self.moved = False
+
+    def draw(self, view: View) -> None:
+        if self.clear:
+            sys.stdout.write('\033[H\033[2J\033[3J')
+            size = terminal_size()
+            # The last columns stay empty: the classic Windows console scrolls sideways when the cursor gets there.
+            self.painter.width, self.painter.height = max(20, size.columns - 2), size.lines
+        print(self.painter.draw(view), flush=True)
+
+    def left_prompt(self, event=None) -> None:
+        self.at_prompt = None
+
+    def reached_prompt(self) -> None:
+        self.at_prompt, self.drawn = self.drawn, None
+
+    def fit(self) -> None:
+        """The terminal has another size: draw the screen again, unless a command runs or has printed below it."""
+        if self.at_prompt:
+            self.draw(self.at_prompt)
+            redisplay_prompt()
 
     def printed(self, tail: int = 0) -> list[str]:
         """What the script printed, or only the end of it."""
@@ -354,6 +377,34 @@ class Session:
         view.c_locals = c_locals(frame, sal.line)
 
 
+def terminal_size() -> os.terminal_size:
+    """Asked from the terminal. shutil prefers the variables COLUMNS and LINES, which gdb sets once, at its start."""
+    try:
+        return os.get_terminal_size(1)
+    except OSError:
+        return os.terminal_size((80, 24))
+
+
+def redisplay_prompt() -> None:
+    """The prompt and what the user has typed so far, below a screen that was drawn while gdb waited for a command."""
+    try:
+        readline = ctypes.CDLL(None)  # the one that gdb itself uses
+        readline.rl_resize_terminal()
+        readline.rl_forced_update_display()
+    except AttributeError:
+        print(PROMPT, end='', flush=True)
+
+
+def follow_size(session: Session) -> None:
+    """Runs beside gdb. A signal handler would take the place of the one that gdb's own prompt needs."""
+    size = terminal_size()
+    while True:
+        time.sleep(0.1)
+        if (now := terminal_size()) != size:
+            size = now
+            gdb.post_event(session.fit)
+
+
 def file_lines(path: str) -> list[str]:
     return [line.rstrip('\n') for line in linecache.getlines(path)]
 
@@ -447,6 +498,24 @@ class Plain(gdb.Command):
         self.dont_repeat()
 
 
+class Help(gdb.Command):
+    """Takes the place of gdb's own help."""
+
+    def __init__(self) -> None:
+        super().__init__('help', gdb.COMMAND_SUPPORT)
+
+    def invoke(self, argument: str, from_tty: bool) -> None:
+        if not argument or argument == 'spyc':
+            print(HELP)
+        elif own := re.search(rf'^.{{12}}(\S+ +)?{re.escape(argument)}  .*(\n {{29}}.*)*', HELP, re.MULTILINE):
+            print(own[0])
+        else:
+            # Replacing the command deletes the original, so another gdb answers.
+            topic = '' if argument == 'gdb' else argument
+            subprocess.run(['gdb', '-nx', '-q', '-batch', '-ex', f'help {topic}'], check=False)
+        self.dont_repeat()
+
+
 def register(session: Session) -> None:
     steps = {
         ('pystep', 'pn'): session.pystep,
@@ -466,7 +535,7 @@ def register(session: Session) -> None:
     Plain('view', session.show)
     Plain('output', lambda: print('\n'.join(session.printed())))
     Plain('again', lambda: again(session))
-    gdb.execute(f'define spyc\nend\ndocument spyc\n{HELP}\nend')
+    Help()
 
     def after_gdb_command(event) -> None:
         session.moved = True
@@ -479,9 +548,13 @@ def register(session: Session) -> None:
             else:
                 session.level = 'c'
             session.show()
+        session.reached_prompt()
 
+    gdb.events.cont.connect(session.left_prompt)
     gdb.events.stop.connect(after_gdb_command)
     gdb.events.before_prompt.connect(redraw)
+    if session.clear:
+        gdb.Thread(target=follow_size, args=(session,), daemon=True).start()
 
 
 def again(session: Session) -> None:

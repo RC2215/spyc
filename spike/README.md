@@ -71,7 +71,7 @@ there you can go on to the C of `os.stat`.
 | C | `cdv` | Go into the next C function that this instruction calls, or into a Python function of a library |
 | | `cn` | Run to the next C line, without going into calls |
 | | `cr` | Finish the C functions, back to the instruction's own C code |
-| Other | `again`, `output`, `view`, `help spyc`, `q` | Restart, everything the script printed, redraw, help, quit |
+| Other | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |
 
 Enter repeats the last command. Ctrl-C stops a script that runs too long. Everything else you type is a gdb command.
 

@@ -12,7 +12,7 @@ import gdb
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import __main__ as libpython  # noqa: E402 - gdb loads libpython.py into its main module
-from spyc_inside.commands import Session, move, register  # noqa: E402
+from spyc_inside.commands import PROMPT, Session, move, register  # noqa: E402
 from spyc_inside.process import Process  # noqa: E402
 from spyc_inside.reader import Reader  # noqa: E402
 from spyc_inside.screen import Painter  # noqa: E402
@@ -33,7 +33,6 @@ SETTINGS = (
     'disassembly-flavor att',
     'step-mode off',
     'width 0',
-    'prompt (spyc) ',
 )
 
 
@@ -43,6 +42,7 @@ def main() -> None:
     gdb.execute('handle all nostop noprint pass', to_string=True)
     gdb.execute('handle SIGSEGV SIGABRT SIGBUS SIGFPE SIGILL stop print pass', to_string=True)
     gdb.execute('handle SIGINT stop print nopass', to_string=True)
+    gdb.prompt_hook = lambda current: PROMPT  # gdb.execute drops the space at the end of a prompt
     environ = dict(os.environ)
     for name in environ:
         if name.startswith('SPYC_'):
@@ -69,7 +69,7 @@ def main() -> None:
     for line in Path(commands).read_text().splitlines():
         if not (line := line.strip()) or line.startswith('#'):
             continue
-        print(f'\n(spyc) {line}')
+        print(f'\n{PROMPT}{line}')
         try:
             gdb.execute(line)
         except gdb.error as error:
