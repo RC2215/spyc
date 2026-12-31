@@ -21,7 +21,8 @@ Then, in the directory of any script of yours:
 spyc my_script.py its arguments
 ```
 
-Without Docker, install the packages that the [Dockerfile](Dockerfile) lists, then:
+Without Docker, install the packages of the build stage in the [Dockerfile](Dockerfile), `gdb` and `python3-pygments`,
+then:
 
 ```bash
 spyc/spike/build.sh ~/spyc-home
