@@ -26,6 +26,7 @@ BACKGROUND, FOREGROUND = '#0d1117', '#d1d7e0'
 COLORS = {
     'black': '#656c76', 'red': '#ff7b72', 'green': '#56d364', 'brown': '#e3b341', 'blue': '#79c0ff',
     'magenta': '#d2a8ff', 'cyan': '#56d4dd', 'white': FOREGROUND, 'default': FOREGROUND,
+    '0087ff': '#0087ff',  # the blue of the current line's mark
 }  # fmt: skip
 READ, KEY, LAST = 4500, 220, 7000  # milliseconds
 

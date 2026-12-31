@@ -1,7 +1,7 @@
 """
 Draws one screen. Only text in, text out: no gdb here.
 
-The marks are ASCII, because a console font can lack any other arrow.
+The marks are ASCII, because a console font can lack any other arrow. `>>` is in the logo's colors.
 """
 
 from __future__ import annotations
@@ -11,7 +11,16 @@ import textwrap
 from dataclasses import dataclass, field
 from functools import cache
 
-COLORS = {'title': '1;36', 'now': '1;33', 'dim': '2', 'used': '31', 'new': '32', 'message': '1;35', 'error': '1;31'}
+COLORS = {
+    'title': '1;36',
+    'now': '1;33',
+    'mark': '1;38;5;33',
+    'dim': '2',
+    'used': '31',
+    'new': '32',
+    'message': '1;35',
+    'error': '1;31',
+}
 KEYS = {
     'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
     'bytecode': 'on next instruction · cdv into the C function · cn its C line by line · pn next Python line',
@@ -69,6 +78,10 @@ class Painter:
     def paint(self, kind: str, text: str) -> str:
         return f'\033[{COLORS[kind]}m{text}\033[0m' if self.color and text else text
 
+    def current(self, text: str) -> str:
+        """The line or instruction that runs next."""
+        return self.paint('mark', '>') + self.paint('now', f'>{text}')
+
     def cut(self, text: str, width: int | None = None) -> str:
         width = width or self.width
         text = text.expandtabs(4)
@@ -88,7 +101,7 @@ class Painter:
         for number in range(first, min(first + rows, last + 1)):
             text = self.cut(source.lines[number - 1], self.width - 9)
             if number == source.now:
-                out.append(self.paint('now', f'->{number:5}  {text}'))
+                out.append(self.current(f'{number:5}  {text}'))
             else:
                 out.append(f'  {number:5}  {self.highlight(text, language)}')
         return out
@@ -170,8 +183,8 @@ class Painter:
         first = max(0, min(at - rows // 2, len(view.ops) - rows))
         out = []
         for current, name, argument, note in view.ops[first : first + rows]:
-            text = self.cut(f'{"->" if current else "  "} {name:28} {argument:24} {note}'.rstrip())
-            out.append(self.paint('now', text) if current else text)
+            text = self.cut(f' {name:28} {argument:24} {note}'.rstrip(), self.width - 2)
+            out.append(self.current(text) if current else f'  {text}')
         if len(view.ops) > rows > 1:
             out.append(self.paint('dim', f'   {len(view.ops)} instructions in this line'))
         if brief:

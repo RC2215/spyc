@@ -17,7 +17,7 @@ def step(view: screen.View) -> tuple[str, str]:
         return 'That was the way from Python to Linux and back. Now try a script of your own: spyc my_script.py', 'q'
     if view.level == 'python':
         return {
-            1: ('This is the script, stopped before its first line. -> marks what runs next.', 'pn'),
+            1: ('This is the script, stopped before its first line. >> marks what runs next.', 'pn'),
             3: ('os.getcwd() looks like one step. Look at the bytecode instructions that Python made of it.', 'on'),
             4: ('Back in Python. The C string became a Python str, and path holds it: see Locals.', 'pc'),
         }.get(view.python.now, (AWAY, 'pn'))
