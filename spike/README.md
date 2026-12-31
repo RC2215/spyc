@@ -7,13 +7,16 @@ The product is written from the specs and the findings, not from this directory.
 
 ## Install
 
-You need Docker on x86-64 Linux. The build compiles CPython 3.15.3, which takes a few minutes and about 1 GB.
+You need Docker on x86-64 Linux. The build compiles CPython 3.15.3, which takes a few minutes. The image is about 460 MB.
 
 ```bash
 git switch claude/spike-mvp        # in a clone of this repository
 docker build -t spyc spike
 alias spyc='docker run -it --rm -u "$(id -u):$(id -g)" -v "$PWD:/work" spyc'
 ```
+
+Docker also keeps about 450 MB of build cache. `docker builder prune` frees it, along with the unused build cache of
+your other projects.
 
 Then, in the directory of any script of yours:
 
