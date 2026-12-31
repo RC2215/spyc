@@ -1,0 +1,278 @@
+"""
+Finds the next C function worth seeing.
+
+The calls a function can make are in its machine code. So instead of stepping one machine instruction at a time,
+SPyC puts a breakpoint on each call of the current function and lets the process run. At each one it knows, before
+the call happens, where it goes, and decides: land on it, look inside it for something better, or let it run.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from functools import cache
+
+import gdb
+
+from .process import EVAL, INTERNAL, Interrupted, Process
+
+LAND, INSIDE, SKIP, OUTSIDE = range(4)
+
+# Only pass the call on: look inside them.
+PASS_ON = re.compile(
+    r"""_?PyObject_(Vectorcall|VectorcallTstate|VectorcallDictTstate|MakeTpCall|Call|CallNoArgs|CallOneArg|FastCallDictTstate|
+            CallMethodOneArg|Call_Prepend)
+      | _?PyObject_VectorcallMethod | _PyVectorcall_Call | PyVectorcall_Call | PyCFunction_Call | PyObject_CallFunctionObjArgs
+      | (cfunction|method|object|type|wrap|wrapper|slot|vectorcall)_(vectorcall|call|enter_call|descriptor)\w*
+      | cfunction_\w+ | method_vectorcall\w* | type_call | type_vectorcall | vectorcall_(maybe|method|unbound)
+      | call_method | object_vacall | _PyFunction_Vectorcall | _PyEval_Vector
+      | \w+_StackRef(Steal|Borrow|Snew)? | \w+_StackRefSteal\w* | _PyEval_EvalFrame(Default)?""",
+    re.VERBOSE,
+)
+# Memory, reference counts, the GIL, thread state and checks: the same in every call, and never the answer.
+BACKGROUND = re.compile(
+    r"""PyEval_(Save|Restore|Acquire|Release)Thread | _PyEval_(AcquireLock|ReleaseLock|SetSwitchInterval)
+      | (drop|take|create)_gil\w* | _?PyThread(State)?_\w+ | tstate_\w+ | current_fast_\w+ | _?PyGILState_\w+
+      | _?PyMem_\w+ | _?PyObject_(Malloc|Calloc|Realloc|Free|New|NewVar|Init|InitVar|ClearWeakRefs) | _?PyObject_GC_\w+
+      | _Py_(Dealloc|NewReference|NewReferenceNoTotal|MergeZeroLocalRefcount|DecRef|IncRef|SetImmortal|ForgetReference)
+      | _?Py_(DecRef|IncRef) | _Py_(Enter|Leave|Check|Reached)Recursi\w+ | _Py_ReachedRecursionLimit\w*
+      | _Py_CheckFunctionResult | _Py_HandlePending | check_periodics\w* | cfunction_check_kwargs
+      | _?PyErr_(Occurred|Clear|GetRaisedException|SetRaisedException|CheckSignals\w*) | _PyObjectArray_\w+
+      | _?PyMutex_\w+ | _?PyCriticalSection\w* | _?PyRecursiveMutex_\w+ | _Py_FatalError\w* | _?PyUnicode_New
+      | _PyType_AllocNoTrack | _?PyType_GenericAlloc | _?PyArg_\w+ | _PyStack_\w+ | PyDTrace\w* | gc_\w+
+      | _PyFrame_\w+ | _PyThreadState_\w+ | _PyInterpreterFrame_\w+ | _PyEval_FrameClearAndPop | _Py_EnsureFuncTstateNotNULL
+      | _PyLong_(ExactDealloc|DigitCount) | \w+_dealloc | PyCode_Addr2Line | _PyEvalFramePushAndInit\w*
+      | _Py_Specialize_\w+ | _?PyFreeList\w* | _PyFreeList_\w+ | maybe_freelist\w* | _Py_atomic\w*""",
+    re.VERBOSE,
+)
+# C library functions that only move memory or support C itself.
+LIBRARY_BACKGROUND = re.compile(
+    r'_*(mem\w+|wmem\w+|str\w+|wcs\w+|malloc|calloc|realloc|free|pthread\w+|errno_location|h_errno_location|ctype\w+'
+    r'|v?sn?printf\w*|stack_chk_fail|abort|assert_fail|sem_\w+|setjmp|sigsetjmp|longjmp|tls_get_addr|\w+_chk'
+    r'|isoc\d+_\w+|localeconv|setlocale|nl_langinfo|sched_yield)'
+)
+CALL = re.compile(r'callq?\s+(.*)')
+MAX_STOPS = 3000
+
+
+@dataclass(frozen=True)
+class Landing:
+    """
+    :param kind: LAND for a function of CPython, OUTSIDE for one of another library.
+    :param name: The function.
+    """
+
+    kind: int
+    name: str
+
+
+@cache
+def calls_of(start: int, end: int) -> list[tuple[int, str]]:
+    architecture = gdb.newest_frame().architecture()
+    found = []
+    for item in architecture.disassemble(start, end - 1):
+        if match := CALL.match(item['asm']):
+            found.append((item['addr'], match[1]))
+    return found
+
+
+def target_of(operand: str) -> int | None:
+    """Where a call goes, read before it happens."""
+    if direct := static_target(operand):
+        return direct
+    if register := re.fullmatch(r'\*%(\w+)', operand):
+        return int(gdb.parse_and_eval(f'(long)${register[1]}'))
+    if memory := re.match(r'\*(-?0x[0-9a-f]+)?\(%(\w+)\)', operand):
+        offset = int(memory[1] or '0', 16)
+        return int(gdb.parse_and_eval(f'*(long *)((long)${memory[2]} + {offset})'))
+    return None
+
+
+def inside_cpython(symtab: gdb.Symtab) -> str:
+    """The file's path in the CPython tree, or an empty string for any other library."""
+    path = os.path.normpath(symtab.fullname())
+    root = os.environ['SPYC_SOURCE'] + '/'
+    return path[len(root) :] if path.startswith(root) else ''
+
+
+@cache
+def name_at(address: int) -> tuple[str, str]:
+    """The function at an address and its source file, both empty when unknown."""
+    block = gdb.block_for_pc(address)
+    if block and block.function and (file := inside_cpython(block.function.symtab)):
+        return block.function.name, file
+    text = gdb.execute(f'info symbol {address}', to_string=True).split(' ')[0]
+    return ('' if text == 'No' else re.sub(r'@.*', '', text)), ''
+
+
+def judge(name: str, file: str) -> int:
+    if not file:
+        if not name or LIBRARY_BACKGROUND.fullmatch(name):
+            return SKIP
+        return OUTSIDE
+    if BACKGROUND.fullmatch(name) or name in INTERNAL:
+        return SKIP
+    if PASS_ON.fullmatch(name) or '/clinic/' in file or file.startswith('Include/'):
+        return INSIDE
+    return LAND
+
+
+def in_cpython(frame: gdb.Frame) -> str:
+    symtab = frame.find_sal().symtab
+    return inside_cpython(symtab) if symtab else ''
+
+
+@cache
+def syscall_name(number: int) -> str:
+    text = gdb.execute(f'catch syscall {number}', to_string=True)
+    catchpoint, name = re.search(r"Catchpoint (\d+) \(syscall '?([\w?]+)", text).groups()
+    gdb.execute(f'delete {catchpoint}')
+    return name
+
+
+def static_target(operand: str) -> int | None:
+    match = re.match(r'0x([0-9a-f]+)', operand)
+    return int(match[1], 16) if match else None
+
+
+def calls_in(address: int) -> list[tuple[int, str]]:
+    block = gdb.block_for_pc(address)
+    while block.function is None:
+        block = block.superblock
+    return calls_of(block.start, block.end)
+
+
+@cache
+def worth_a_look(target: int) -> bool:
+    """
+    Whether a call can lead to a landing.
+
+    Most header helpers only cast or count references. Leaving them out keeps the process from stopping at them
+    thousands of times in a loop.
+    """
+    verdict = judge(*name_at(target))
+    if verdict != INSIDE:
+        return verdict != SKIP
+    return any(
+        (deeper := static_target(operand)) is None or (deeper != target and worth_a_look(deeper))
+        for _, operand in calls_in(target)
+    )
+
+
+@cache
+def lines_of(symtab: gdb.Symtab, start: int, end: int) -> list[tuple[int, int]]:
+    """The (address, line) pairs of a function. A file's whole table is long, and is read once per function."""
+    return sorted((row.pc, row.line) for row in symtab.linetable() if start <= row.pc < end)
+
+
+class Diver:
+    """
+    :param process: The program.
+    :param code_of_op: Gives the machine code ranges of an opcode's own C code in the eval loop.
+    """
+
+    def __init__(self, process: Process, code_of_op) -> None:
+        self.process = process
+        self.code_of_op = code_of_op
+        self.outside = 0
+
+    def _calls(self, frame: gdb.Frame) -> list[tuple[int, str]]:
+        if frame.name() == EVAL:
+            return [call for start, end in self.code_of_op(self.process.at.op) for call in calls_of(start, end)]
+        return calls_in(frame.pc())
+
+    def dive(self) -> Landing | None:
+        """
+        Run to the next C function worth seeing that this instruction calls.
+
+        :return: Where it landed, or None when the instruction ended first and the hook stopped the process.
+        """
+        process = self.process
+        points: dict[int, tuple[gdb.Breakpoint, str]] = {}
+        frames: list[gdb.Frame] = []
+
+        def look_inside(frame: gdb.Frame) -> None:
+            frames.append(frame)
+            for address, operand in self._calls(frame):
+                target = static_target(operand)
+                if address not in points and (target is None or worth_a_look(target)):
+                    points[address] = (gdb.Breakpoint(f'*{address}', internal=True), operand)
+
+        frame = gdb.newest_frame()
+        # The frames below the eval loop, so that the search goes on in the callers when a function returns.
+        while frame is not None and frame.is_valid() and frame.name():
+            if in_cpython(frame):
+                look_inside(frame)
+            if frame.name() == EVAL:
+                break
+            frame = frame.older()
+        # Stopped on a call: it is judged now, unless it is the one the last dive landed on.
+        here = gdb.newest_frame().pc()
+        judge_here = here in points and here != self.outside
+        self.outside = 0
+        stops = 0
+        try:
+            while stops < MAX_STOPS:
+                if not judge_here:
+                    process.resume()
+                judge_here = False
+                stops += 1
+                if process.at_hook():
+                    return None
+                frame = gdb.newest_frame()
+                if (point := points.get(frame.pc())) is None:
+                    raise Interrupted
+                if frame not in frames:
+                    continue
+                if (target := target_of(point[1])) is None:
+                    continue
+                name, file = name_at(target)
+                verdict = judge(name, file)
+                if verdict == OUTSIDE:
+                    self.outside = frame.pc()
+                    return Landing(OUTSIDE, name)
+                if verdict in (LAND, INSIDE):
+                    gdb.execute('stepi', to_string=True)
+                    if verdict == LAND:
+                        self._past_prologue()
+                        return Landing(LAND, name)
+                    look_inside(gdb.newest_frame())
+            return Landing(LAND, gdb.newest_frame().name())
+        finally:
+            for breakpoint, _ in points.values():
+                breakpoint.delete()
+
+    def _past_prologue(self) -> None:
+        """
+        From a function's first machine instruction to its first line.
+
+        gdb's own step analyses the prologue and can run away in a function whose body starts with a label.
+        """
+        here = gdb.newest_frame()
+        end = gdb.block_for_pc(here.pc()).end
+        sal = here.find_sal()
+        lines = [pc for pc, line in lines_of(sal.symtab, here.pc(), end) if line != sal.line]
+        if lines:
+            stop = gdb.Breakpoint(f'*{lines[0]}', internal=True)
+            try:
+                self.process.resume()
+            finally:
+                stop.delete()
+
+    def enter_kernel(self) -> str | None:
+        """From a call that leaves CPython, run to its system call and return its name, or None if it made none."""
+        frame = gdb.newest_frame()
+        after = frame.architecture().disassemble(frame.pc(), count=2)[1]['addr']
+        number = int(re.search(r'Catchpoint (\d+)', gdb.execute('catch syscall', to_string=True))[1])
+        stop = gdb.Breakpoint(f'*{after}', internal=True)
+        try:
+            self.process.resume()
+            self.outside = 0
+            if self.process.at_hook() or gdb.newest_frame().pc() == after:
+                return None
+            return syscall_name(int(gdb.parse_and_eval('$orig_rax')))
+        finally:
+            stop.delete()
+            if self.process.running:
+                gdb.execute(f'delete {number}')

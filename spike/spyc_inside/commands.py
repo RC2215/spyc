@@ -1,0 +1,493 @@
+"""The commands the user types, and the screen after each of them."""
+
+from __future__ import annotations
+
+import linecache
+import os
+import shutil
+import subprocess
+import sys
+from contextlib import suppress
+
+import gdb
+
+from .dive import OUTSIDE, Diver, in_cpython, lines_of
+from .explain import explain_op
+from .process import EVAL, FINISH, INSTR, LINE, NEXT, RUN, Exited, Interrupted, Process, Stop, u64, value
+from .reader import Reader, clean_repr, hidden_in_stack, real_path, short_path
+from .screen import Painter, Source, View, plain
+
+TAIL = 1 << 16  # bytes of output that a screen reads
+GENERATED = 'Python/generated_cases_plain.c.h'
+BYTECODES = 'Python/bytecodes.c'
+HELP = """\
+SPyC shows your script at three depths. Every command moves the program and draws the screen again.
+
+  Python    pn   pystep      run to the next line, into functions too
+            po   pynext      run to the next line of this function
+            pf   pyfinish    run until this function returns
+            pb N pybreak     stop at line N (or FILE:N)
+            pc   pycontinue  run to the next breakpoint, or to the end
+  Bytecode  on   opstep      run to the next bytecode instruction
+  C         cdv  cdive       go into the next C function that this instruction calls,
+                             or into a Python function of a library
+            cn   cstep       run to the next C line, without going into calls
+            cr   pyreturn    finish the C functions, back to the instruction's own C code
+  Other     again            run the script again from the start
+            output           everything the script printed
+            view             draw the screen again
+            q                quit
+
+Enter repeats the last command. Ctrl-C stops a script that runs too long.
+Everything else you type is a gdb command: "bt" shows the full C stack, "p NAME" a C variable."""
+
+
+class Session:
+    """
+    One run of a script and the level the user looks at.
+
+    :param process: The program.
+    :param reader: Reads the interpreter's state.
+    :param painter: Draws the screen.
+    :param clear: Whether to clear the terminal before each screen.
+    """
+
+    def __init__(self, process: Process, reader: Reader, painter: Painter, clear: bool) -> None:
+        self.process = process
+        self.reader = reader
+        self.painter = painter
+        self.clear = clear
+        self.diver = Diver(process, reader.ranges)
+        self.level = 'python'
+        self.message = ''
+        self.moved = False
+        self.drawn_stop: Stop | None = None
+        self.snapshot: dict = {}
+        self.last_op: dict[int, tuple[str, int]] = {}
+
+    # Python level
+
+    def start(self) -> None:
+        self.level = 'python'
+        self.process.start()
+
+    def pystep(self) -> None:
+        self._go(LINE, 'python')
+
+    def pynext(self) -> None:
+        self._go(NEXT, 'python')
+
+    def pyfinish(self) -> None:
+        name = self.reader.frame_code(self.process.at.frame).name
+        self._go(FINISH, 'python')
+        self.message = f'{name} has returned'
+
+    def pycontinue(self) -> None:
+        self._go(RUN, 'python')
+
+    def _go(self, mode: int, level: str) -> None:
+        if mode == INSTR:
+            self._remember()
+        else:
+            self.last_op.clear()
+        stop = self.process.go(mode)
+        self.level = level
+        if stop.breakpoint:
+            self.message = f'Breakpoint at line {stop.line}'
+        self._forget_left_functions(stop)
+
+    def arrived(self, level: str) -> Stop:
+        """The program stopped at the hook other than by a step of its own: read the stop and show this level."""
+        stop = self.process.take()
+        self.level = level
+        self._forget_left_functions(stop)
+        return stop
+
+    def _forget_left_functions(self, stop: Stop) -> None:
+        """A library function that the user entered is followed only while it runs."""
+        if self.process.extra:
+            running = set()
+            frame = stop.frame
+            while frame and len(running) < 200:
+                running.add(u64(frame) & ~3)
+                frame = value(f'(long)((_PyInterpreterFrame *){frame})->previous')
+            self.process.unfollow(running)
+
+    # Bytecode level
+
+    def opstep(self) -> None:
+        if self.level == 'python' and self.process.at_hook():
+            self.level = 'bytecode'
+            return
+        self._go(INSTR, 'bytecode')
+
+    def _remember(self) -> None:
+        """What ran last in each frame, to mark the values it pushed."""
+        at = self.process.at
+        self.last_op[at.frame] = (self.reader.name_of(at.op), self._argument(at))
+
+    def _argument(self, at: Stop) -> int:
+        index = self.reader.index_of(at)
+        return next((a for i, _, a in self.reader.instructions(at.frame) if i == index), 0)
+
+    # C level
+
+    def cstep(self) -> None:
+        if self.process.at_hook():
+            self._begin_instruction()
+        self._next_line_worth_seeing()
+
+    def _begin_instruction(self) -> None:
+        self._remember()
+        self.process.arm()
+        self.process.leave_hook()
+
+    def _next_line_worth_seeing(self) -> None:
+        self.level = 'c'
+        for _ in range(400):
+            self.process.next_c_line()
+            if self.process.at_hook():
+                self._instruction_ended()
+                return
+            frame = gdb.newest_frame()
+            file = in_cpython(frame)
+            if file == GENERATED or (file != BYTECODES and hidden_in_stack(frame)):
+                continue
+            return
+
+    def _instruction_ended(self) -> None:
+        before = self.process.at
+        self.arrived('bytecode')
+        self.message = f'{self.reader.name_of(before.op)} is done. This is the next instruction'
+
+    def cdive(self) -> None:
+        process = self.process
+        name = self.reader.name_of(process.at.op)
+        if process.at_hook():
+            self._begin_instruction()
+        elif self.diver.outside == gdb.newest_frame().pc():
+            self.level = 'c'
+            if call := self.diver.enter_kernel():
+                self.message = f'The C library asks Linux for the system call {call}. "man 2 {call}" tells more'
+            elif process.at_hook():
+                self._instruction_ended()
+            else:
+                self.message = 'The C library answered without asking Linux'
+            return
+        before = process.at
+        with process.any_python():
+            landing = self.diver.dive()
+            if landing is None:
+                stop = process.take()
+                code = self.reader.frame_code(stop.frame)
+                if not value(f'spyc_is_user_file(((PyCodeObject *){code.address})->co_filename)'):
+                    process.follow(code.address)
+        if landing is None:
+            self.level = 'bytecode'
+            if stop.entered and stop.frame != before.frame:
+                self.message = f'Entered {code.name}, which is written in Python'
+            else:
+                self.message = f'{name} calls no other C function worth a stop. This is the next instruction'
+                self._forget_left_functions(stop)
+            return
+        self.level = 'c'
+        if landing.kind == OUTSIDE:
+            self.message = (
+                f'{landing.name}() is not part of CPython: it is in a C library. '
+                'cdv shows if it asks Linux for something'
+            )
+
+    def pyreturn(self) -> None:
+        frame = gdb.newest_frame()
+        if self.process.at_hook() or frame.name() == EVAL:
+            raise gdb.GdbError("You are already in the instruction's own code. on goes to the next instruction")
+        while frame.name() != EVAL:
+            frame = frame.older()
+        self.process.arm()
+        if self.process.run_to(frame):
+            self._next_line_worth_seeing()
+        else:
+            self._instruction_ended()
+
+    # Other
+
+    def pybreak(self, argument: str) -> None:
+        file, _, line = argument.rpartition(':')
+        if not line.isdigit():
+            raise gdb.GdbError('Usage: pb LINE, or pb FILE:LINE')
+        here = self.reader.frame_code(self.process.at.frame).file
+        path = os.path.join(os.path.dirname(here), file) if file else here
+        if not os.path.isfile(path):
+            raise gdb.GdbError(f'No such file: {path}')
+        lines = lines_with_code(path)
+        if int(line) not in lines:
+            later = next((n for n in lines if n > int(line)), None)
+            raise gdb.GdbError(
+                f'Line {line} has no code that runs' + (f'. The next one that has is {later}' if later else '')
+            )
+        self.process.set_break(path, int(line))
+        print(f'SPyC will stop at line {line} of {short_path(path)}')
+
+    def interrupted(self) -> None:
+        """Ctrl-C: go on to the next instruction of the script if it comes soon, else show where the program is."""
+        if self.process.at_hook():
+            self.arrived('bytecode')
+            return
+        self.process.arm()
+        pid = gdb.selected_inferior().pid
+        timer = subprocess.Popen(['sh', '-c', f'sleep 0.5; kill -INT {pid} 2>&-'], start_new_session=True)
+        try:
+            self.process.resume()
+        finally:
+            timer.kill()
+        if self.process.at_hook():
+            self.arrived('python')
+            self.message = 'Stopped'
+        else:
+            self.process.take_from_c()
+            self.level = 'c'
+            self.message = 'Stopped inside C code. pn goes on to the next Python line'
+
+    # Drawing
+
+    def show(self) -> None:
+        if self.clear:
+            sys.stdout.write('\033[H\033[2J\033[3J')
+            size = shutil.get_terminal_size()
+            self.painter.width, self.painter.height = min(size.columns, 130), size.lines
+        print(self.painter.draw(self.view()))
+        self.message = ''
+        self.moved = False
+
+    def printed(self, tail: int = 0) -> list[str]:
+        """What the script printed, or only the end of it."""
+        with open(self.process.output, 'rb') as file:
+            if tail:
+                file.seek(max(0, os.path.getsize(self.process.output) - tail))
+            text = plain(file.read().decode(errors='replace'))
+        return text.rstrip('\n').split('\n') if text else []
+
+    def view(self) -> View:
+        process = self.process
+        if not process.running:
+            code = process.exit_code
+            end = 'The script has ended' + (f' with exit status {code}' if code else '')
+            return View('end', output=self.printed(TAIL)[-40:], message=f'{end}. again runs it from the start, q quits')
+        at = process.at
+        if at != self.drawn_stop:
+            self.snapshot = self.read_stop(at)
+            self.drawn_stop = at
+        view = View(self.level, **self.snapshot, output=self.printed(TAIL)[-8:], message=self.message)
+        view.stack = self.reader.call_stack(at)
+        if self.level == 'c':
+            self.add_c(view)
+        return view
+
+    def read_stop(self, at: Stop) -> dict:
+        reader = self.reader
+        code = reader.frame_code(at.frame)
+        index = reader.index_of(at)
+        line = at.line if at.line > 0 else reader.line_of(code, index) or code.first_line
+        path = short_path(code.file)
+        ops = reader.ops_of_line(at)
+        now = next((op for op in ops if op.index == index), None)
+        argument = self._argument(at)
+        name = reader.name_of(at.op)
+        shown = [
+            (op.index == index, op.name, op.argument, f'specialized from {op.family}' if op.family else '')
+            for op in ops
+        ]
+        callee = []
+        if found := reader.callee(at, name, argument):
+            callee.append(
+                f'   Calls {found.name}, written in {found.language}' + (f': {found.where}' if found.where else '')
+            )
+            if found.doc:
+                callee.append(f'   "{found.doc}"')
+        lines = file_lines(real_path(code.file))
+        return {
+            'python': Source(f'Python · {path}:{line} · {code.name}', lines, line) if lines else None,
+            'locals': reader.locals(at),
+            'ops': shown,
+            'explain': explain_op(name, now.family if now else None),
+            'callee': callee,
+            'values': self.values(at, name, argument),
+        }
+
+    def values(self, at: Stop, name: str, argument: int) -> list[tuple[str, str, str, str, str]]:
+        """Top first: mark, name, type, text, note."""
+        slots = self.reader.raw_stack(at)
+        used, _ = self.reader.effect(name, argument)
+        pushed = self.reader.effect(*self.last_op[at.frame])[1] if at.frame in self.last_op else []
+        rows = []
+        for depth, bits in enumerate(reversed(slots)):
+            kind, text, note = self.reader.slot_text(bits)
+            label = used[-1 - depth] if depth < len(used) else ''
+            mark = 'used' if depth < len(used) else 'new' if depth < len(pushed) else ''
+            rows.append((mark, label or (pushed[-1 - depth] if depth < len(pushed) else ''), kind, text, note))
+        return rows
+
+    def add_c(self, view: View) -> None:
+        frame = gdb.newest_frame()
+        while frame is not None and not in_cpython(frame):
+            frame = frame.older()
+        if frame is None:
+            return
+        sal = frame.find_sal()
+        file = in_cpython(frame)
+        lines = file_lines(sal.symtab.fullname())
+        if file == BYTECODES:
+            parts = self.reader.cases.get(self.reader.name_of(self.process.at.op), {}).get('parts', [])
+            part = next((p for p in parts if p[1] <= sal.line <= p[2]), None)
+            title = f'C · {file}:{sal.line} · ' + (f'{part[0]}, part of ' if part else '')
+            title += self.reader.name_of(self.process.at.op)
+            first, last = (part[1], part[2] + 1) if part else (sal.line - 8, sal.line + 8)
+            view.c = Source(title, lines, sal.line, max(1, first - 1), last)
+            return
+        function = frame.function()
+        block = gdb.block_for_pc(frame.pc())
+        while block.function is None:
+            block = block.superblock
+        last = max((line for _, line in lines_of(sal.symtab, block.start, block.end)), default=sal.line)
+        view.c = Source(f'C · {file}:{sal.line} · {function.name}', lines, sal.line, function.line - 1 or 1, last)
+        view.c_locals = c_locals(frame, sal.line)
+
+
+def file_lines(path: str) -> list[str]:
+    return [line.rstrip('\n') for line in linecache.getlines(path)]
+
+
+def c_locals(frame: gdb.Frame, line: int) -> list[tuple[str, str]]:
+    """Arguments, and the variables declared above the current line. Below it they hold leftovers."""
+    pairs = []
+    block = frame.block()
+    while block is not None:
+        for symbol in block:
+            if (symbol.is_argument or (symbol.is_variable and 0 < symbol.line < line)) and len(pairs) < 8:
+                try:
+                    text = symbol.value(frame).format_string(max_elements=24, max_depth=1, symbols=False)
+                except (gdb.error, RuntimeError, UnicodeDecodeError):
+                    continue
+                text = ' '.join(clean_repr(text).split())
+                pairs.append((symbol.name, text if len(text) < 60 else text[:59] + '…'))
+        if block.function:
+            break
+        block = block.superblock
+    return pairs
+
+
+def lines_with_code(path: str) -> list[int]:
+    program = (
+        'import sys\n'
+        'def walk(code):\n'
+        '    yield from (line for _, _, line in code.co_lines() if line)\n'
+        '    for item in code.co_consts:\n'
+        '        if hasattr(item, "co_lines"): yield from walk(item)\n'
+        'print(*sorted(set(walk(compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")))))'
+    )
+    run = subprocess.run(
+        [gdb.objfiles()[0].filename, '-I', '-c', program, path], capture_output=True, text=True, check=False
+    )
+    return [int(word) for word in run.stdout.split()]
+
+
+class Command(gdb.Command):
+    """
+    A SPyC command.
+
+    :param name: What the user types.
+    :param action: The session's method.
+    :param session: The session.
+    """
+
+    def __init__(self, name: str, action, session: Session, argument: bool = False) -> None:
+        super().__init__(name, gdb.COMMAND_RUNNING)
+        self.name = name
+        self.action = action
+        self.session = session
+        self.argument = argument
+
+    def invoke(self, argument: str, from_tty: bool) -> None:
+        session = self.session
+        if not self.argument and argument:
+            raise gdb.GdbError(f'{self.name} takes no arguments')
+        if not session.process.running:
+            raise gdb.GdbError('The script has ended. again runs it from the start, q quits')
+        if self.argument:
+            self.action(argument)
+            return
+        move(session, self.action)
+
+
+def move(session: Session, action) -> None:
+    try:
+        action()
+    except Exited:
+        pass
+    except Interrupted:
+        with suppress(Exited):
+            session.interrupted()
+    try:
+        session.show()
+    except Exception as error:  # noqa: BLE001 - the program has moved: say so instead of losing the session
+        raise gdb.GdbError(
+            f'SPyC could not draw this place ({type(error).__name__}: {error}). The steps still work'
+        ) from error
+
+
+class Plain(gdb.Command):
+    """A command that does not move the program."""
+
+    def __init__(self, name: str, action) -> None:
+        super().__init__(name, gdb.COMMAND_SUPPORT)
+        self.action = action
+
+    def invoke(self, argument: str, from_tty: bool) -> None:
+        self.action()
+        self.dont_repeat()
+
+
+def register(session: Session) -> None:
+    steps = {
+        ('pystep', 'pn'): session.pystep,
+        ('pynext', 'po'): session.pynext,
+        ('pyfinish', 'pf'): session.pyfinish,
+        ('pycontinue', 'pc'): session.pycontinue,
+        ('opstep', 'on'): session.opstep,
+        ('cstep', 'cn'): session.cstep,
+        ('cdive', 'cdv'): session.cdive,
+        ('pyreturn', 'cr'): session.pyreturn,
+    }
+    for names, action in steps.items():
+        for name in names:
+            Command(name, action, session)
+    for name in ('pybreak', 'pb'):
+        Command(name, session.pybreak, session, argument=True)
+    Plain('view', session.show)
+    Plain('output', lambda: print('\n'.join(session.printed())))
+    Plain('again', lambda: again(session))
+    gdb.execute(f'define spyc\nend\ndocument spyc\n{HELP}\nend')
+
+    def after_gdb_command(event) -> None:
+        session.moved = True
+
+    def redraw() -> None:
+        # One of gdb's own commands moved the program: the screen must not show the old place.
+        if session.moved and session.process.running:
+            if session.process.at_hook():
+                session.arrived('bytecode')
+            else:
+                session.level = 'c'
+            session.show()
+
+    gdb.events.stop.connect(after_gdb_command)
+    gdb.events.before_prompt.connect(redraw)
+
+
+def again(session: Session) -> None:
+    if session.process.running:
+        gdb.execute('kill', to_string=True)
+    session.process.reset()
+    session.last_op.clear()
+    session.drawn_stop = None
+    move(session, session.start)

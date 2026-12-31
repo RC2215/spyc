@@ -1,0 +1,173 @@
+"""Draws one screen. Only text in, text out: no gdb here."""
+
+from __future__ import annotations
+
+import re
+import textwrap
+from dataclasses import dataclass, field
+
+COLORS = {'title': '1;36', 'now': '1;33', 'dim': '2', 'used': '31', 'new': '32', 'message': '1;35', 'error': '1;31'}
+KEYS = {
+    'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
+    'bytecode': 'on next instruction · cdv into the C function · cn its C line by line · pn next Python line',
+    'c': 'cn next C line · cdv into the next C function · cr back up to bytecode · on next instruction · pn next Python line',
+}
+
+
+@dataclass
+class Source:
+    """
+    Some lines of a file around the current one.
+
+    :param title: What the pane shows.
+    :param lines: The whole file.
+    :param now: The current line, 1-based.
+    :param first: The first line that belongs to the pane.
+    :param last: The last one.
+    """
+
+    title: str
+    lines: list[str]
+    now: int
+    first: int = 1
+    last: int = 0
+
+
+@dataclass
+class View:
+    level: str
+    python: Source | None = None
+    locals: list[tuple[str, str]] = field(default_factory=list)
+    ops: list[tuple[bool, str, str, str]] = field(default_factory=list)
+    explain: str = ''
+    callee: list[str] = field(default_factory=list)
+    c: Source | None = None
+    c_locals: list[tuple[str, str]] = field(default_factory=list)
+    values: list[tuple[str, str, str, str, str]] = field(default_factory=list)
+    stack: list[tuple[str, str, str]] = field(default_factory=list)
+    output: list[str] = field(default_factory=list)
+    message: str = ''
+
+
+class Painter:
+    """
+    :param color: Whether to use colors.
+    :param width: The terminal's width.
+    :param height: The terminal's height, or 0 for no limit.
+    """
+
+    def __init__(self, color: bool, width: int, height: int = 0) -> None:
+        self.color = color
+        self.width = width
+        self.height = height
+
+    def paint(self, kind: str, text: str) -> str:
+        return f'\033[{COLORS[kind]}m{text}\033[0m' if self.color and text else text
+
+    def cut(self, text: str, width: int | None = None) -> str:
+        width = width or self.width
+        text = text.expandtabs(4)
+        return text if len(text) <= width else text[: max(1, width - 1)] + '…'
+
+    def title(self, text: str) -> str:
+        text = self.cut(text, self.width - 4)
+        return self.paint('title', f'── {text} ' + '─' * max(0, self.width - len(text) - 4))
+
+    def wrap(self, text: str) -> list[str]:
+        return [self.paint('dim', line) for line in textwrap.wrap(text, self.width - 2)]
+
+    def source(self, source: Source, rows: int, language: str) -> list[str]:
+        last = min(source.last or len(source.lines), len(source.lines))
+        first = max(source.first, min(source.now - rows // 2, last - rows + 1))
+        out = [self.title(source.title)]
+        for number in range(first, min(first + rows, last + 1)):
+            text = self.cut(source.lines[number - 1], self.width - 8)
+            if number == source.now:
+                out.append(self.paint('now', f'▶{number:5}  {text}'))
+            else:
+                out.append(f' {number:5}  {self.highlight(text, language)}')
+        return out
+
+    def highlight(self, text: str, language: str) -> str:
+        if not self.color:
+            return text
+        try:
+            from pygments import highlight
+            from pygments.formatters import TerminalFormatter
+            from pygments.lexers import CLexer, PythonLexer
+        except ImportError:
+            return text
+        lexer = (PythonLexer if language == 'python' else CLexer)(stripnl=False, ensurenl=False)
+        return highlight(text, lexer, TerminalFormatter()).rstrip('\n')
+
+    def pairs(self, label: str, pairs: list[tuple[str, str]]) -> list[str]:
+        return [self.cut(f'{label}: ' + ', '.join(f'{name} = {text}' for name, text in pairs))] if pairs else []
+
+    def draw(self, view: View) -> str:
+        """The screen at its full size, or with smaller windows until it fits the terminal."""
+        sizes = [(7, 12, 15, 6), (5, 9, 11, 5), (3, 7, 9, 4), (3, 5, 7, 3), (1, 3, 5, 2), (1, 1, 3, 1)]
+        for size in sizes:
+            lines = self.lines(view, *size)
+            if not self.height or len(lines) <= self.height - 2:
+                break
+        return '\n'.join(lines)
+
+    def lines(self, view: View, python_rows: int, op_rows: int, c_rows: int, short: int) -> list[str]:
+        out: list[str] = []
+        if view.python:
+            out += self.source(view.python, python_rows if view.level != 'c' else min(python_rows, 3), 'python')
+            out += self.pairs('locals', view.locals)
+        if view.ops and view.level != 'python':
+            out += [self.title('Bytecode'), *self.bytecode(view, op_rows)]
+        if view.c:
+            out += self.source(view.c, c_rows, 'c')
+            out += self.pairs('C locals', view.c_locals)
+        if view.values and view.level != 'python':
+            out += [self.title('Value stack, top first'), *self.value_rows(view.values, short + 2)]
+        if view.stack:
+            out.append(self.title('Call stack, newest first'))
+            shown = view.stack[:short]
+            out += [self.cut(f'  {kind:2}  {name:34} {place}') for kind, name, place in shown]
+            if len(view.stack) > short:
+                out.append(self.paint('dim', f'      and {len(view.stack) - short} more'))
+        if view.output:
+            out += [self.title('Output'), *(self.cut(line) for line in view.output[-short:])]
+        out.append('')
+        if view.message:
+            out += [self.paint('message', self.cut(view.message))]
+        if view.level in KEYS:
+            out += self.wrap(KEYS[view.level] + ' · Enter repeats · help spyc · q quits')
+        return out
+
+    def bytecode(self, view: View, rows: int) -> list[str]:
+        at = next(i for i, op in enumerate(view.ops) if op[0])
+        if view.level == 'c':
+            rows = 1
+        first = max(0, min(at - rows // 2, len(view.ops) - rows))
+        out = []
+        for current, name, argument, note in view.ops[first : first + rows]:
+            text = self.cut(f'{"▶" if current else " "}  {name:28} {argument:24} {note}'.rstrip())
+            out.append(self.paint('now', text) if current else text)
+        if len(view.ops) > rows > 1:
+            out.append(self.paint('dim', f'   {len(view.ops)} instructions in this line'))
+        out += [self.cut(line) for line in view.callee]
+        return out + self.wrap(view.explain)
+
+    def value_rows(self, values: list[tuple[str, str, str, str, str]], limit: int) -> list[str]:
+        out = []
+        for mark, name, kind, text, note in values[:limit]:
+            sign = {'used': '←', 'new': '+'}.get(mark, ' ')
+            row = self.cut(f'{sign} {name:16} {kind:14} {text}' + (f'   ({note})' if note else ''))
+            out.append(self.paint(mark, row) if mark else row)
+        if len(values) > limit:
+            out.append(self.paint('dim', f'  and {len(values) - limit} more'))
+        marks = {row[0] for row in values[:limit]}
+        legend = [
+            text for mark, text in (('used', '← this instruction uses it'), ('new', '+ just pushed')) if mark in marks
+        ]
+        return out + ([self.paint('dim', '  ' + ' · '.join(legend))] if legend else [])
+
+
+def plain(text: str) -> str:
+    """Program output without terminal control sequences."""
+    return re.sub(r'\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*\x07|.)', '', text).replace('\r', '')

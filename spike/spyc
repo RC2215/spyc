@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""SPyC prototype: step through a Python script and look at the bytecode and the C code beneath it.
+
+usage: spyc [--commands FILE] SCRIPT [ARGS...]
+
+--commands FILE  run the commands in FILE, print each screen and exit
+"""
+
+import contextlib
+import fcntl
+import os
+import shutil
+import signal
+import struct
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+HOME = Path(os.environ.get('SPYC_HOME', '/opt/spyc'))
+
+
+def fail(message: str) -> None:
+    sys.exit(f'spyc: {message}')
+
+
+def show_output_live(room: Path, parent: int) -> None:
+    """Runs beside gdb: while a command runs for long, shows what the script prints, a question from input() included."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    shown = 0
+    began = None
+    while os.getppid() == parent:
+        time.sleep(0.05)
+        with (room / 'live').open('r+b') as file:
+            fcntl.lockf(file, fcntl.LOCK_EX)
+            running, start = struct.unpack('<bQ', file.read(9))
+            if not running:
+                began = None
+                continue
+            if began is None or start != began[1]:
+                began = (time.monotonic(), start)
+                shown = start
+            if time.monotonic() - began[0] < 0.25:
+                continue
+            with (room / 'output').open('rb') as output:
+                output.seek(shown)
+                text = output.read()
+            if text:
+                with contextlib.suppress(OSError):
+                    os.write(1, text)
+                shown += len(text)
+    shutil.rmtree(room, ignore_errors=True)
+
+
+def main() -> None:
+    arguments = sys.argv[1:]
+    commands = None
+    if arguments[:1] == ['--commands'] and len(arguments) > 1:
+        commands, arguments = arguments[1], arguments[2:]
+        if not Path(commands).is_file():
+            fail(f'no such file: {commands}')
+    if not arguments or arguments[0] in ('-h', '--help'):
+        sys.exit(__doc__)
+    if arguments[0].startswith('-'):
+        fail(
+            f'unknown option {arguments[0]}. A script file is all it can run: python -m and python -c are not supported'
+        )
+    script = arguments[0]
+    if not Path(script).is_file():
+        fail(f'no such file: {script}')
+    python = HOME / 'python/bin/python3.15'
+    source = HOME / 'cpython'
+    for needed in (python, source / 'spyc_cases.json', source / 'spyc_tables.json'):
+        if not needed.exists():
+            fail(f'{needed} is missing. Run this in the Docker image, or build it first with install.sh')
+    if not shutil.which('gdb'):
+        fail('gdb is not installed')
+
+    room = Path(tempfile.mkdtemp(prefix='spyc-'))
+    (room / 'output').touch()
+    (room / 'live').write_bytes(struct.pack('<bQ', 0, 0))
+    os.environ |= {'SPYC_ROOM': str(room), 'SPYC_SCRIPT': script, 'SPYC_SOURCE': str(source.resolve())}
+    if commands:
+        os.environ['SPYC_COMMANDS'] = commands
+    parent = os.getpid()
+    sys.stdout.flush()
+    if not os.fork():
+        os.setsid() if commands else None
+        show_output_live(room, parent)
+        os._exit(0)
+    os.execvp(
+        'gdb',
+        ['gdb', '-q', '-nx', '-iex', 'set print symbol-loading off', '-x', str(source / 'Tools/gdb/libpython.py'), '-x', str(HERE / 'spyc_inside/boot.py'),
+         '--args', str(python), '-u', *arguments],
+    )  # fmt: skip
+
+
+if __name__ == '__main__':
+    main()
