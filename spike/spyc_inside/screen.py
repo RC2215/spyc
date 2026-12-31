@@ -11,16 +11,20 @@ import textwrap
 from dataclasses import dataclass, field
 from functools import cache
 
-BLUE = '1;38;5;33'  # as in the logo, and readable on dark and light
+# Colors by number and not by name (31, 1;33), because each terminal draws the names in colors of its own.
+# The two of the logo are exact. A terminal that does not know exact colors stays with the near one before it.
+YELLOW = '38;5;221m\033[38;2;253;207;68;1'
+BLUE = '38;5;32m\033[38;2;53;121;185;1'
 COLORS = {
     'title': BLUE,
-    'now': '1;33',
+    'line': '38;5;75',  # lighter, because a thin line looks darker than a letter
     'mark': BLUE,
-    'dim': '2',
-    'used': '31',
-    'new': '32',
-    'message': '1;35',
-    'error': '1;31',
+    'now': YELLOW,
+    'dim': '38;5;245',
+    'used': '38;5;203',
+    'new': '38;5;77',
+    'message': '1;38;5;176',
+    'error': '1;38;5;203',
 }
 KEYS = {
     'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
@@ -90,7 +94,8 @@ class Painter:
 
     def title(self, text: str) -> str:
         text = self.cut(text, self.width - 4)
-        return self.paint('title', f'── {text} ' + '─' * max(0, self.width - len(text) - 4))
+        rest = '─' * max(0, self.width - len(text) - 4)
+        return f'{self.paint("line", "──")} {self.paint("title", text)} {self.paint("line", rest)}'
 
     def wrap(self, text: str) -> list[str]:
         return [self.paint('dim', line) for line in textwrap.wrap(text, self.width - 2)]
@@ -113,17 +118,11 @@ class Painter:
             return text
         try:
             from pygments import highlight
-            from pygments.formatters.terminal import TERMINAL_COLORS, TerminalFormatter
             from pygments.lexers import CLexer, PythonLexer
         except ImportError:
             return text
         lexer = (PythonLexer if language == 'python' else CLexer)(stripnl=False, ensurenl=False)
-        # Dark blue is hard to read in a Windows console, and cyan does not go with the logo.
-        colors = {
-            token: ('brightblue', 'brightblue') if names[0] in ('blue', 'cyan') else names
-            for token, names in TERMINAL_COLORS.items()
-        }
-        return highlight(text, lexer, TerminalFormatter(colorscheme=colors)).rstrip('\n')
+        return highlight(text, lexer, code_colors()).rstrip('\n')
 
     def variables(self, title: str, pairs: list[tuple[str, str]], limit: int) -> list[str]:
         """A window with one variable in each line."""
@@ -209,6 +208,30 @@ class Painter:
             text for mark, text in (('used', '<- this instruction uses it'), ('new', '+ just pushed')) if mark in marks
         ]
         return self.first(out, limit) + ([self.paint('dim', '  ' + ' · '.join(legend))] if legend else [])
+
+
+@cache
+def code_colors():
+    """The colors of source code. Each is one of the 256 that terminals share."""
+    from pygments import token
+    from pygments.formatters import Terminal256Formatter
+    from pygments.style import Style
+
+    class Code(Style):
+        styles = {
+            token.Comment: '#8a8a8a',
+            token.Comment.Preproc: '#5fafff',
+            token.Keyword: '#5fafff',
+            token.Operator.Word: '#5fafff',
+            token.Name.Builtin: '#5fafff',
+            token.Name.Exception: '#5fafff',
+            token.Name.Function: '#5fd75f',
+            token.Name.Class: '#5fd75f',
+            token.String: '#d7af5f',
+            token.Number: '#5fafff',
+        }
+
+    return Terminal256Formatter(style=Code)
 
 
 def plain(text: str) -> str:

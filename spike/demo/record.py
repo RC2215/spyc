@@ -23,22 +23,15 @@ SIZE = 20  # twice the size in the README, for sharp screens
 REGULAR = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'
 BOLD = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf'
 BACKGROUND, FOREGROUND = '#0d1117', '#d1d7e0'
-COLORS = {
-    'black': '#656c76', 'red': '#ff7b72', 'green': '#56d364', 'brown': '#e3b341', 'brightblue': '#79c0ff',
-    'magenta': '#d2a8ff', 'white': FOREGROUND, 'default': FOREGROUND,
-    '0087ff': '#0087ff',  # the blue of the logo
-}  # fmt: skip
 READ, KEY, LAST = 4500, 220, 7000  # milliseconds
 
 
-class Screen(pyte.Screen):
-    """pyte does not know dim text (SGR 2). It is drawn in the color that pyte calls black."""
-
-    def select_graphic_rendition(self, *attributes: int, **options: bool) -> None:
-        super().select_graphic_rendition(*(30 if number == 2 else number for number in attributes), **options)
+def color(name: str) -> str:
+    """SPyC uses colors by number, and pyte gives those as RRGGBB."""
+    return FOREGROUND if name == 'default' else f'#{name}'
 
 
-def wait(terminal: int, stream: pyte.ByteStream, screen: Screen) -> None:
+def wait(terminal: int, stream: pyte.ByteStream, screen: pyte.Screen) -> None:
     """Reads until the prompt is there, and nothing more comes."""
     end = time.monotonic() + 60
     while time.monotonic() < end:
@@ -56,8 +49,9 @@ class Camera:
         self.height = round(SIZE * 1.3)
         self.frames: list[Image.Image] = []
         self.times: list[int] = []
+        self.colors = {FOREGROUND}
 
-    def shoot(self, screen: Screen, milliseconds: int) -> None:
+    def shoot(self, screen: pyte.Screen, milliseconds: int) -> None:
         width, height = self.width, self.height
         image = Image.new('RGB', ((COLUMNS + 2) * width, (ROWS + 1) * height), BACKGROUND)
         draw = ImageDraw.Draw(image)
@@ -66,7 +60,9 @@ class Camera:
                 char = screen.buffer[y][x]
                 if char.data != ' ':
                     at = ((x + 1) * width, y * height + height // 2)
-                    draw.text(at, char.data, COLORS.get(char.fg, FOREGROUND), self.fonts[char.bold])
+                    ink = color(char.fg)
+                    self.colors.add(ink)
+                    draw.text(at, char.data, ink, self.fonts[char.bold])
         x, y = (screen.cursor.x + 1) * width, screen.cursor.y * height + height // 2
         draw.rectangle((x, y, x + width, y + height - 2), FOREGROUND)
         self.frames.append(image)
@@ -78,9 +74,9 @@ class Camera:
         palette = Image.new('P', (1, 1))
         palette.putpalette([
             round(there + (here - there) * step / 15)
-            for color in sorted(set(COLORS.values()))
+            for name in sorted(self.colors)
             for step in range(16)
-            for there, here in zip(back, ImageColor.getrgb(color), strict=True)
+            for there, here in zip(back, ImageColor.getrgb(name), strict=True)
         ])  # fmt: skip
         first, *rest = (frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in self.frames)
         first.save(path, save_all=True, append_images=rest, duration=self.times, loop=0, optimize=True)
@@ -88,7 +84,7 @@ class Camera:
 
 def main() -> None:
     camera = Camera(*sys.argv[1:])
-    screen = Screen(COLUMNS, ROWS)
+    screen = pyte.Screen(COLUMNS, ROWS)
     stream = pyte.ByteStream(screen)
     child, terminal = pty.fork()
     if not child:
