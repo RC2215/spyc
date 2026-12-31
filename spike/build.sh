@@ -14,7 +14,7 @@ python3 "$here/cpython/prepare.py" "$home/cpython"
 cd "$home/cpython"
 echo 'Building CPython, a few minutes. The log is build.log'
 {
-    ./configure --prefix="$home/python" CFLAGS='-O0 -g3'
+    ./configure --prefix="$home/python" CFLAGS='-O0 -g3' LDFLAGS='-gz=zstd'
     make -j"$(nproc)"
     make install
 } > "$home/build.log" 2>&1 || { tail -30 "$home/build.log"; exit 1; }
