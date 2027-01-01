@@ -54,7 +54,7 @@ SPyC shows your script at three depths. Every command moves the program and draw
             pd   pydelete    remove a breakpoint: pd N, or pd FILE:N
             pc   pycontinue  run to the next breakpoint, or to the end
             pr   pyrestart   run the script again from the start
-  Bytecode  on   opstep      run to the next bytecode instruction
+  Bytecode  bn   bcstep      run to the next bytecode instruction
   C         cdv  cdive       go into the next C function that this instruction calls,
                              or into a Python function of a library.
                              At a CALL: straight to the function, past what prepares its arguments.
@@ -158,7 +158,7 @@ class Session:
 
     # Bytecode level
 
-    def opstep(self) -> None:
+    def bcstep(self) -> None:
         if self.level == 'python' and self.process.at_hook():
             self.level = 'bytecode'
             return
@@ -291,7 +291,7 @@ class Session:
     def pyreturn(self) -> None:
         frame = gdb.newest_frame()
         if self.process.at_hook() or frame.name() == EVAL:
-            raise gdb.GdbError("You are already in the instruction's own code. on goes to the next instruction")
+            raise gdb.GdbError("You are already in the instruction's own code. bn goes to the next instruction")
         while frame is not None and frame.name() != EVAL:
             frame = frame.older()
         if frame is None:
@@ -811,7 +811,7 @@ def register(session: Session) -> None:
         ('pynext', 'po'): session.pynext,
         ('pyfinish', 'pf'): session.pyfinish,
         ('pycontinue', 'pc'): session.pycontinue,
-        ('opstep', 'on'): session.opstep,
+        ('bcstep', 'bn'): session.bcstep,
         ('cstep', 'cn'): session.cstep,
         ('pyreturn', 'cr'): session.pyreturn,
     }

@@ -18,7 +18,7 @@ def step(view: screen.View) -> tuple[str, str]:
     if view.level == 'python':
         return {
             1: ('This is the script, stopped before its first line. >> marks what runs next.', 'pn'),
-            3: ('os.getcwd() looks like one step. Look at the bytecode instructions that Python made of it.', 'on'),
+            3: ('os.getcwd() looks like one step. Look at the bytecode instructions that Python made of it.', 'bn'),
             4: ('Back in Python. The C string became a Python str, and path holds it: see Locals.', 'pc'),
         }.get(view.python.now, (AWAY, 'pn'))
     if view.python.now != 3:
@@ -26,13 +26,13 @@ def step(view: screen.View) -> tuple[str, str]:
     if view.level == 'bytecode':
         return {
             'LOAD_NAME': ('One line, five instructions, each with its own C code. Look at the code of this one.', 'cn'),
-            'LOAD_ATTR': ('Instructions pass values on a stack. os is there, and this one takes getcwd from it.', 'on'),
-            'PUSH_NULL': ('The function itself is on the stack now, ready for the call.', 'on'),
+            'LOAD_ATTR': ('Instructions pass values on a stack. os is there, and this one takes getcwd from it.', 'bn'),
+            'PUSH_NULL': ('The function itself is on the stack now, ready for the call.', 'bn'),
             'CALL': ('SPyC found the C function behind this call, and its file. Go into it.', 'cdv'),
         }.get(next(name for now, name, *_ in view.ops if now), (AWAY, 'pn'))
     if 'LOAD_NAME' in view.c.name:
         if 'v_o' in dict(view.c_locals):
-            return 'The C code found the module os: v_o in C locals. on runs the rest of this instruction.', 'on'
+            return 'The C code found the module os: v_o in C locals. bn runs the rest of this instruction.', 'bn'
         return 'This is how CPython runs LOAD_NAME. It is about to look up the name os.', 'cn'
     function = view.stack[0][1]
     if function == 'getcwd':

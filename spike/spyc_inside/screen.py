@@ -50,10 +50,10 @@ YYYYYY............YYYYYY
 SLASHES = (('mark', r'  /\  '), ('mark', r' //\\ '), ('now', r' \\// '), ('now', r'  \/  '))
 MOST_LOCALS = 50  # the reader gives one more when there are others
 KEYS = {
-    'python': 'pn next line · po step over calls · pf finish function · on bytecode (at CALL, cdv enters library and C functions)'
+    'python': 'pn next line · po step over calls · pf finish function · bn bytecode (at CALL, cdv enters library and C functions)'
     ' · pb N break · pc continue',
-    'bytecode': 'on next instruction · cdv into {dive} · cn its C line by line · pn next Python line',
-    'c': 'cn next C line · cdv into {dive} · cr back up to bytecode · on next instruction · pn next Python line',
+    'bytecode': 'bn next instruction · cdv into {dive} · cn its C line by line · pn next Python line',
+    'c': 'cn next C line · cdv into {dive} · cr back up to bytecode · bn next instruction · pn next Python line',
 }
 
 

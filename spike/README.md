@@ -52,10 +52,10 @@ The script is `examples/getcwd.py`, which calls `os.getcwd()`, a function that i
 | Type | What you see |
 |---|---|
 | `pn` | Line 3, `path = os.getcwd()` |
-| `on` | The instructions of the line. The first is `LOAD_NAME`, which finds the module `os` |
+| `bn` | The instructions of the line. The first is `LOAD_NAME`, which finds the module `os` |
 | `cn` | The C code of `LOAD_NAME` itself, with `name = 'os'` |
 | Enter | The next C line. `v_o` is the module that was found |
-| `on`, then Enter twice | The next instructions. At `CALL`, SPyC says which C function it is about to run and where it is |
+| `bn`, then Enter twice | The next instructions. At `CALL`, SPyC says which C function it is about to run and where it is |
 | `cdv` | `os_getcwd_impl`, the C function behind `os.getcwd` |
 | Enter | `posix_getcwd`, which it calls |
 | Enter | The line where CPython calls the C library: `cwd = getcwd(buf, buflen);` |
@@ -78,7 +78,7 @@ turns the path into what Linux needs, type `cdv all`, and `cdv skip` when you ha
 | | `pd N`, `pd FILE:N` | Remove a breakpoint |
 | | `pc` | Run to the next breakpoint, or to the end |
 | | `pr` | Run the script again from the start |
-| Bytecode | `on` | Run to the next bytecode instruction |
+| Bytecode | `bn` | Run to the next bytecode instruction |
 | C | `cdv` | Go into the next C function that this instruction calls, or into a Python function of a library. At a `CALL` it goes straight to the function that does the work |
 | | `cdv all` | The same, but stop in the functions that prepare the arguments of a `CALL` too |
 | | `cdv skip` | From a function that prepares the arguments, go on to the function that does the work |

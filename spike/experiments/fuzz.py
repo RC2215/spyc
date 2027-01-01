@@ -17,7 +17,7 @@ def one(job):
     script, seed = job
     r = random.Random(seed)
     d = os.path.dirname(script)
-    cmds = r.choices(['pn', 'po', 'pf', 'on', 'cdv', 'cn', 'cr', 'finish', 'up'], [6, 3, 1, 8, 9, 5, 2, 1, 1], k=60) + [
+    cmds = r.choices(['pn', 'po', 'pf', 'bn', 'cdv', 'cn', 'cr', 'finish', 'up'], [6, 3, 1, 8, 9, 5, 2, 1, 1], k=60) + [
         'pc',
         'output',
     ]
