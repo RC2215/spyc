@@ -41,6 +41,8 @@ from .screen import Painter, Source, View, plain
 TAIL = 1 << 16  # bytes of output that a screen reads
 GENERATED = 'Python/generated_cases_plain.c.h'
 BYTECODES = 'Python/bytecodes.c'
+HOOK = '#include "spyc_hook'  # the lines that SPyC adds to CPython's source
+ENDED = 'The script has ended. again runs it from the start, q quits'
 PROMPT = '(spyc) '
 HELP = """\
 SPyC shows your script at three depths. Every command moves the program and draws the screen again.
@@ -62,6 +64,7 @@ SPyC shows your script at three depths. Every command moves the program and draw
   Other     again            run the script again from the start
             output           everything the script printed
             view             draw the screen again
+            link             print the address on GitHub of the function that you are in
             q                quit
 
 Enter repeats the last command. Ctrl-C stops a script that runs too long, and then
@@ -479,10 +482,42 @@ class Session:
             rows.append((mark, label or (pushed[-1 - depth] if depth < len(pushed) else ''), kind, text, note))
         return rows
 
+    def link(self) -> None:
+        """Print the address of the source of the function that the screen shows."""
+        if not self.process.running:
+            raise gdb.GdbError(ENDED)
+        if self.level == 'c' and (frame := shown_c_frame()):
+            file, line = in_cpython(frame), frame.function().line
+            if file == BYTECODES:
+                now = frame.find_sal().line
+                part = self._part_at(now)
+                line = part[1] if part else now
+        else:
+            code = self.reader.frame_code(self.process.at.frame)
+            file, line = library_file(code.file), max(1, code.first_line)
+            if not file:
+                raise gdb.GdbError(
+                    f'{short_path(code.file)} is not part of CPython. link works in C code and in the functions of '
+                    "Python's library"
+                )
+        print(github_address(file, line))
+
+    def _part_at(self, line: int) -> tuple[str, int, int, int] | None:
+        """
+        The part of the instruction that has this line of bytecodes.c: its name, the line of its name, and the first
+        and last lines of its body.
+        """
+        parts = self.reader.cases.get(self.reader.name_of(self.process.at.op), {}).get('parts', [])
+        for name, first, last in parts:
+            if first <= line <= last:
+                lines = file_lines(f'{os.environ["SPYC_SOURCE"]}/{BYTECODES}')
+                # The body starts at its brace, which can be on a line below the name.
+                named = next(i for i in range(first, 0, -1) if re.search(r'\b(op|inst)\(', lines[i - 1]))
+                return name, named, first, last
+        return None
+
     def add_c(self, view: View) -> None:
-        frame = gdb.newest_frame()
-        while frame is not None and not in_cpython(frame):
-            frame = frame.older()
+        frame = shown_c_frame()
         if frame is None:
             return
         sal = frame.find_sal()
@@ -491,15 +526,12 @@ class Session:
         lines = file_lines(sal.symtab.fullname())
         if file == BYTECODES:
             name = self.reader.name_of(self.process.at.op)
-            parts = self.reader.cases.get(name, {}).get('parts', [])
-            part = next((p for p in parts if p[1] <= sal.line <= p[2]), None)
+            part = self._part_at(sal.line)
             title = f'{part[0]}, part of {name}' if part else name
-            first, last = (part[1], part[2] + 1) if part else (sal.line - 8, sal.line + 8)
+            first, last = (part[2], part[3] + 1) if part else (sal.line - 8, sal.line + 8)
             view.c = Source('C', title, place, lines, sal.line, max(1, first - 1), last)
             if part:
-                # A part starts at its brace, which can be on a line below its name.
-                start = next(i for i in range(part[1] - 1, 0, -1) if re.search(r'\b(op|inst)\(', lines[i]))
-                view.c_locals = instruction_locals(frame, lines[start : sal.line], self.reader)
+                view.c_locals = instruction_locals(frame, lines[part[1] - 1 : sal.line], self.reader)
             return
         function = frame.function()
         block = gdb.block_for_pc(frame.pc())
@@ -541,6 +573,32 @@ def follow_size(session: Session) -> None:
         if (now := terminal_size()) != size:
             size = now
             gdb.post_event(session.fit)
+
+
+def shown_c_frame() -> gdb.Frame | None:
+    """The newest C function of CPython. Inside a C library, it is the one that called it."""
+    frame = gdb.newest_frame()
+    while frame is not None and not in_cpython(frame):
+        frame = frame.older()
+    return frame
+
+
+def library_file(path: str) -> str:
+    """The path in the CPython tree of a file of Python's library, or an empty string for any other file."""
+    root = os.path.realpath(f'{os.environ["SPYC_SOURCE"]}/Lib') + '/'
+    path = os.path.realpath(real_path(path))
+    if not path.startswith(root) or path.startswith((f'{root}site-packages/', f'{root}_sysconfigdata')):
+        return ''
+    return f'Lib/{path[len(root) :]}'
+
+
+def github_address(file: str, line: int) -> str:
+    """The address of a line of a file of CPython, in the version that runs here."""
+    source = os.environ['SPYC_SOURCE']
+    version = re.search(r'PY_VERSION\s+"(.+?)"', '\n'.join(file_lines(f'{source}/Include/patchlevel.h')))[1]
+    line -= sum(HOOK in text for text in file_lines(f'{source}/{file}')[:line])
+    file = file.replace(GENERATED, 'Python/generated_cases.c.h')  # the same lines
+    return f'https://github.com/python/cpython/blob/v{version}/{file}#L{line}'
 
 
 def file_lines(path: str) -> list[str]:
@@ -647,7 +705,7 @@ class Command(gdb.Command):
             takes = ' or '.join(self.words)
             raise gdb.GdbError(f'{self.name} takes ' + (f'only {takes}' if takes else 'no arguments'))
         if not session.process.running:
-            raise gdb.GdbError('The script has ended. again runs it from the start, q quits')
+            raise gdb.GdbError(ENDED)
         if self.argument:
             self.action(argument)
             return
@@ -722,6 +780,7 @@ def register(session: Session) -> None:
     for name in ('pydelete', 'pd'):
         Command(name, session.pydelete, session, argument=True)
     Plain('view', session.show)
+    Plain('link', session.link)
     Plain('output', lambda: print('\n'.join(session.printed())))
     Plain('again', lambda: again(session))
     Help()

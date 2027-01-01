@@ -83,7 +83,8 @@ turns the path into what Linux needs, type `cdv all`, and `cdv skip` when you ha
 | | `cdv skip` | From a function that prepares the arguments, go on to the function that does the work |
 | | `cn` | Run to the next C line, without going into calls |
 | | `cr` | Finish the C functions, back to the instruction's own C code |
-| Other | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |
+| Other | `link` | Print the address on GitHub of the function that you are in: C code, or a function of Python's library |
+| | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |
 
 Enter repeats the last command. Ctrl-C stops a script that runs too long, and then `signal SIGINT` gives the Ctrl-C to
 the script itself. Everything else you type is a gdb command.
