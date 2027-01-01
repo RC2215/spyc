@@ -8,6 +8,7 @@ the call happens, where it goes, and decides: land on it, look inside it for som
 
 from __future__ import annotations
 
+import linecache
 import os
 import re
 from dataclasses import dataclass
@@ -40,7 +41,7 @@ BACKGROUND = re.compile(
       | _?PyMem_\w+ | _?PyObject_(Malloc|Calloc|Realloc|Free|New|NewVar|Init|InitVar|ClearWeakRefs) | _?PyObject_GC_\w+
       | _Py_(Dealloc|NewReference|NewReferenceNoTotal|MergeZeroLocalRefcount|SetImmortal|ForgetReference)
       | _?Py_(DecRef|IncRef) | _Py_(Enter|Leave|Check|Reached)Recursi\w+
-      | _Py_CheckFunctionResult | _Py_HandlePending | check_periodics\w* | cfunction_check_kwargs
+      | _Py_CheckFunctionResult | _Py_HandlePending | check_periodics\w* | cfunction_check_kwargs | method_check_args
       | _?PyErr_(Occurred|Clear|GetRaisedException|SetRaisedException|CheckSignals\w*) | _PyObjectArray_\w+
       | _?PyMutex_(Lock|LockFast|LockFlags|Unlock|IsLocked) | _?PyCriticalSection\w*
       | _PyRecursiveMutex_(Lock|Unlock|IsLockedByCurrentThread) | _Py_FatalError\w* | _?PyUnicode_New
@@ -80,15 +81,34 @@ class CCall:
     :param name: Its name in Python.
     :param entry: The address of the C function that Python calls.
     :param goal: The address of the function that does the work. Often the entry only prepares the arguments for it.
+    :param given: How many arguments the call gives, or None when it gives some by name or from a sequence.
     """
 
     name: str
     entry: int
     goal: int
+    given: int | None = None
 
     @property
     def addresses(self) -> set[int]:
         return {self.entry, self.goal}
+
+    def prepares(self) -> bool:
+        """Whether its arguments can need functions that are worth a stop, as far as its machine code tells."""
+        calls = [(address, static_target(operand)) for address, operand in calls_in(self.entry)]
+        ends = next((address for address, target in calls if target == self.goal), 0)
+        return any(address < ends and may_land(target) and self._is_given(address) for address, target in calls)
+
+    def _is_given(self, address: int) -> bool:
+        """Whether the call has the argument that is prepared here. The generated code names it, as in args[0]."""
+        if self.given is None:
+            return True
+        row = gdb.find_pc_line(address)
+        first = gdb.block_for_pc(self.entry).function.line
+        for line in range(row.line, first, -1):
+            if found := re.findall(r'args\[(\d+)\]', linecache.getline(row.symtab.fullname(), line)):
+                return int(found[-1]) < self.given
+        return True
 
     def waits(self, inner: list[gdb.Frame]) -> bool:
         """Whether the function has not begun, in the C functions between its eval loop and the newest."""
@@ -214,6 +234,10 @@ def worth_a_look(target: int) -> bool:
     )
 
 
+def may_land(target: int | None) -> bool:
+    return target is None or worth_a_look(target)
+
+
 @per_run
 def lines_of(symtab: gdb.Symtab, start: int, end: int) -> list[tuple[int, int]]:
     """The (address, line) pairs of a function. A file's whole table is long, and is read once per function."""
@@ -264,7 +288,7 @@ class Diver:
             frames.append(frame)
             for address, operand in self._calls(frame):
                 target = static_target(operand)
-                if address not in points and (target is None or target in self.asked or worth_a_look(target)):
+                if address not in points and (target in self.asked or may_land(target)):
                     points[address] = (gdb.Breakpoint(f'*{address}', internal=True), operand)
 
         frame = gdb.newest_frame()

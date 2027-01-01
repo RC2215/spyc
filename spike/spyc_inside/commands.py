@@ -16,7 +16,7 @@ from itertools import islice
 
 import gdb
 
-from .dive import OUTSIDE, CCall, Diver, in_cpython, inside_cpython, lines_of
+from .dive import OUTSIDE, CCall, Diver, in_cpython, inside_cpython, lines_of, start_of
 from .explain import explain_op
 from .process import (
     EVAL,
@@ -266,6 +266,8 @@ class Session:
                 self._forget_left_functions(stop)
             return
         self.level = 'c'
+        if call and start_of(gdb.newest_frame()) == call.goal:
+            self.message = f'There is nothing to stop at before {call.name}(). cdv and cdv all do the same here'
         if landing.kind == OUTSIDE:
             self.message = (
                 f'{landing.name}() is not part of CPython: it is in a C library. '
@@ -483,7 +485,8 @@ class Session:
     def dive_hint(found: Callee | None, call: CCall | None) -> str:
         """Where cdv goes from an instruction."""
         if call:
-            return f'the C code of {call.name}() · cdv all into what prepares its arguments too'
+            prepares = ' · cdv all into what prepares its arguments too' if call.prepares() else ''
+            return f'the C code of {call.name}(){prepares}'
         if not found:
             return 'its C functions'
         return f'{found.name}, written in Python' if found.is_python_function else 'what it calls'

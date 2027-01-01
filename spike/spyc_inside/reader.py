@@ -10,7 +10,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from itertools import islice
-from itertools import islice
 from pathlib import Path
 
 import gdb
@@ -321,7 +320,8 @@ class Reader:
             return None
         entry = int(table['ml_meth'])
         symbol = self._implementation(entry)
-        return CCall(table['ml_name'].string(), entry, int(symbol.value().address) if symbol else entry)
+        goal = int(symbol.value().address) if symbol else entry
+        return CCall(table['ml_name'].string(), entry, goal, argument if self.base_of(name) == 'CALL' else None)
 
     def preparing(self) -> tuple[CCall, gdb.Frame, Stop] | None:
         """
