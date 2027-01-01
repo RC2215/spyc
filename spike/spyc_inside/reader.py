@@ -40,6 +40,7 @@ class Callee:
     language: str
     where: str = ''
     doc: str = ''
+    dive: str = 'what it calls'  # where cdv goes from here
 
 
 @dataclass
@@ -348,13 +349,15 @@ class Reader:
             else:
                 place = name_at(entry)[0]
             doc = table['ml_doc'].string() if int(table['ml_doc']) else ''
-            return Callee(table['ml_name'].string(), 'C', place, first_sentence(doc))
+            name = table['ml_name'].string()
+            return Callee(name, 'C', place, first_sentence(doc), f'the C code of {name}()')
         if kind == 'function':
             function = gdb.parse_and_eval(f'(PyFunctionObject *){address}')
             code = self.code(int(function['func_code']))
             doc = self.object_text(int(function['func_doc']), 300)[1].strip('\'"')
             place = f'{short_path(code.file)}:{code.first_line}'
-            return Callee(f'{code.name}()', 'Python', place, '' if doc == 'None' else first_sentence(doc))
+            doc = '' if doc == 'None' else first_sentence(doc)
+            return Callee(f'{code.name}()', 'Python', place, doc, f'{code.name}(), written in Python')
         if kind == 'type' or text.startswith('<type'):
             heap = value(f'((PyTypeObject *){address})->tp_flags') & (1 << 9)
             name = gdb.parse_and_eval(f'(PyTypeObject *){address}')['tp_name'].string()

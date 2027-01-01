@@ -50,8 +50,9 @@ YYYYYY............YYYYYY
 SLASHES = (('mark', r'  /\  '), ('mark', r' //\\ '), ('now', r' \\// '), ('now', r'  \/  '))
 MOST_LOCALS = 50  # the reader gives one more when there are others
 KEYS = {
-    'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
-    'bytecode': 'on next instruction · cdv into the C function · cn its C line by line · pn next Python line',
+    'python': 'pn next line · po step over calls · pf finish function · on bytecode (at CALL, cdv enters library and C functions)'
+    ' · pb N break · pc continue',
+    'bytecode': 'on next instruction · cdv into {dive} · cn its C line by line · pn next Python line',
     'c': 'cn next C line · cdv into the next C function · cr back up to bytecode · on next instruction · pn next Python line',
 }
 
@@ -88,6 +89,7 @@ class View:
     ops: list[tuple[bool, str, str, str]] = field(default_factory=list)
     explain: str = ''
     callee: list[str] = field(default_factory=list)
+    dive: str = ''  # where cdv goes
     c: Source | None = None
     c_locals: list[tuple[str, str]] = field(default_factory=list)
     values: list[tuple[str, str, str, str, str]] = field(default_factory=list)
@@ -233,7 +235,7 @@ class Painter:
         if view.message:
             out += [self.paint('message', self.cut(view.message))]
         if view.level in KEYS:
-            out += self.wrap(KEYS[view.level] + ' · Enter repeats · help · q quits')
+            out += self.wrap(KEYS[view.level].format(dive=view.dive) + ' · Enter repeats · help · q quits')
         return out
 
     def bytecode(self, view: View, rows: int) -> list[str]:

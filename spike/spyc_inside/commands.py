@@ -423,6 +423,7 @@ class Session:
             'ops': shown,
             'explain': explain_op(name, now.family if now else None),
             'callee': callee,
+            'dive': found.dive if found else 'its C functions',
             'values': self.values(at, name, argument),
         }
 
