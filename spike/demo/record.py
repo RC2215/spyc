@@ -23,6 +23,7 @@ SIZE = 20  # twice the size in the README, for sharp screens
 REGULAR = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'
 BOLD = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf'
 BACKGROUND, FOREGROUND = '#0d1117', '#d1d7e0'
+HALVES = {'▀': (0, 1), '▄': (1, 2), '█': (0, 2)}
 READ, KEY, LAST = 4500, 220, 7000  # milliseconds
 
 
@@ -62,7 +63,11 @@ class Camera:
                     at = ((x + 1) * width, y * height + height // 2)
                     ink = color(char.fg)
                     self.colors.add(ink)
-                    draw.text(at, char.data, ink, self.fonts[char.bold])
+                    if half := HALVES.get(char.data):  # fills its part of the line, as terminals draw it
+                        top, bottom = (at[1] + height * part // 2 for part in half)
+                        draw.rectangle((at[0], top, at[0] + width - 1, bottom - 1), ink)
+                    else:
+                        draw.text(at, char.data, ink, self.fonts[char.bold])
         x, y = (screen.cursor.x + 1) * width, screen.cursor.y * height + height // 2
         draw.rectangle((x, y, x + width, y + height - 2), FOREGROUND)
         self.frames.append(image)

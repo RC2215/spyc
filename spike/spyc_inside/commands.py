@@ -66,7 +66,9 @@ class Session:
         self.level = 'python'
         self.message = ''
         self.moved = False
-        self.logo = clear  # only on the first screen
+        # Only on the first screen, and the blocks only where they can be drawn.
+        blocks = painter.color and gdb.host_charset() == 'UTF-8'
+        self.logo = ('blocks' if blocks else 'slashes') if clear else ''
         self.drawn: View | None = None  # since the last prompt
         self.at_prompt: View | None = None  # right above the prompt, while gdb waits there
         self.drawn_stop: Stop | None = None
@@ -261,7 +263,7 @@ class Session:
 
     def show(self) -> None:
         self.drawn = self.view()
-        self.drawn.logo, self.logo = self.logo, False
+        self.drawn.logo, self.logo = self.logo, ''
         self.draw(self.drawn)
         self.message = ''
         self.moved = False

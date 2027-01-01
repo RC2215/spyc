@@ -10,6 +10,7 @@ import re
 import textwrap
 from dataclasses import dataclass, field, replace
 from functools import cache
+from itertools import groupby
 
 # Colors by number and not by name (31, 1;33), because each terminal draws the names in colors of its own.
 # The two of the logo are exact. A terminal that does not know exact colors stays with the near one before it.
@@ -27,12 +28,26 @@ COLORS = {
     'message': '1;38;5;176',
     'error': '1;38;5;203',
 }
-LOGO = (
-    ('mark', r'  /\  ', 'name', ''),
-    ('mark', r' //\\ ', 'name', 'SPyC'),
-    ('now', r' \\// ', 'dim', 'More than Python, less than C.'),
-    ('now', r'  \/  ', 'name', ''),
-)
+NAME, SLOGAN = 'SPyC', 'More than Python, less than C.'
+# Two dots of the logo make one half-block character. B is blue and Y is yellow.
+DOTS = """\
+..........BBBB..........
+........BBBBBBBB........
+......BBBBBBBBBBBB......
+....BBBBBB....BBBBBB....
+..BBBBBB........BBBBBB..
+BBBBBB....BBBB....BBBBBB
+BBBBBB..BBBBBBBB..BBBBBB
+..BBBBBBBBBBBBBBBBBBBB..
+....BBBBBB....BBBBBB....
+YYYY..BB........BB..YYYY
+YYYYYY............YYYYYY
+..YYYYYY........YYYYYY..
+....YYYYYY....YYYYYY....
+......YYYYYYYYYYYY......
+........YYYYYYYY........
+..........YYYY..........""".split('\n')
+SLASHES = (('mark', r'  /\  '), ('mark', r' //\\ '), ('now', r' \\// '), ('now', r'  \/  '))
 KEYS = {
     'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
     'bytecode': 'on next instruction · cdv into the C function · cn its C line by line · pn next Python line',
@@ -62,7 +77,7 @@ class Source:
 @dataclass
 class View:
     level: str
-    logo: bool = False
+    logo: str = ''  # blocks or slashes
     python: Source | None = None
     locals: list[tuple[str, str]] = field(default_factory=list)
     ops: list[tuple[bool, str, str, str]] = field(default_factory=list)
@@ -146,7 +161,7 @@ class Painter:
         return [*rows[:limit], self.paint('dim', f'  and {len(rows) - limit} more')]
 
     def draw(self, view: View) -> str:
-        """The screen at its full size, or with smaller windows until it fits the terminal, or without the logo."""
+        """The screen at its full size, or with smaller windows until it fits the terminal, then with a smaller logo."""
         sizes = [
             (7, 12, 15, 6, 12),
             (5, 9, 11, 5, 8),
@@ -160,12 +175,33 @@ class Painter:
             lines = self.lines(view, *size)
             if not self.height or len(lines) <= self.height - 2:
                 return '\n'.join(lines)
-        return self.draw(replace(view, logo=False)) if view.logo else '\n'.join(lines)
+        if view.logo:
+            return self.draw(replace(view, logo='slashes' if view.logo == 'blocks' else ''))
+        return '\n'.join(lines)
+
+    def logo(self, kind: str) -> list[str]:
+        """The logo, with the name and the slogan beside its middle."""
+        if kind == 'blocks':
+            rows = [self.half_blocks(*pair) for pair in zip(DOTS[::2], DOTS[1::2], strict=True)]
+        else:
+            rows = [self.paint(*half) for half in SLASHES]
+        middle = len(rows) // 2
+        rows[middle - 1] += '   ' + self.paint('name', NAME)
+        rows[middle] += '   ' + self.paint('dim', SLOGAN)
+        return rows
+
+    def half_blocks(self, upper: str, lower: str) -> str:
+        """One row of characters for two rows of dots. No character here needs both colors."""
+        out = ''
+        for color, cells in groupby(zip(upper, lower, strict=True), max):  # a color is more than a dot
+            text = ''.join(' ▄▀█'[2 * (up != '.') + (low != '.')] for up, low in cells)
+            out += text if color == '.' else self.paint('mark' if color == 'B' else 'now', text)
+        return out
 
     def lines(self, view: View, python_rows: int, op_rows: int, c_rows: int, short: int, variables: int) -> list[str]:
         out: list[str] = []
         if view.logo:
-            out += [f'{self.paint(half, shape)}  {self.paint(kind, text)}'.rstrip() for half, shape, kind, text in LOGO]
+            out += self.logo(view.logo)
         if view.python:
             out += self.source(view.python, python_rows if view.level != 'c' else min(python_rows, 3), 'python')
             # Beside C code the C variables matter more, and on a small terminal there is no room for both.
