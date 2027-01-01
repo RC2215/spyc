@@ -60,14 +60,18 @@ class Source:
     """
     Some lines of a file around the current one.
 
-    :param title: What the pane shows.
+    :param language: Python or C.
+    :param name: The function or instruction that the lines belong to.
+    :param place: The file and the current line.
     :param lines: The whole file.
     :param now: The current line, 1-based.
     :param first: The first line that belongs to the pane.
     :param last: The last one.
     """
 
-    title: str
+    language: str
+    name: str
+    place: str
     lines: list[str]
     now: int
     first: int = 1
@@ -115,24 +119,28 @@ class Painter:
         text = text.expandtabs(4)
         return text if len(text) <= width else text[: max(1, width - 3)] + '...'
 
-    def title(self, text: str) -> str:
-        text = self.cut(text, self.width - 4)
+    def title(self, text: str, name: str = '', place: str = '') -> str:
+        """The line above a window. The name of a function stands out in it."""
+        before = f'{text} · ' if name else text
+        text = self.cut(f'{before}{name} · {place}' if name else text, self.width - 4)
+        start, end = len(before), len(before) + len(name)
+        shown = self.paint('title', text[:start]) + self.paint('now', text[start:end]) + self.paint('title', text[end:])
         rest = '─' * max(0, self.width - len(text) - 4)
-        return f'{self.paint("line", "──")} {self.paint("title", text)} {self.paint("line", rest)}'
+        return f'{self.paint("line", "──")} {shown} {self.paint("line", rest)}'
 
     def wrap(self, text: str) -> list[str]:
         return [self.paint('dim', line) for line in textwrap.wrap(text, self.width - 2)]
 
-    def source(self, source: Source, rows: int, language: str) -> list[str]:
+    def source(self, source: Source, rows: int) -> list[str]:
         last = min(source.last or len(source.lines), len(source.lines))
         first = max(source.first, min(source.now - rows // 2, last - rows + 1))
-        out = [self.title(source.title)]
+        out = [self.title(source.language, source.name, source.place)]
         for number in range(first, min(first + rows, last + 1)):
             text = self.cut(source.lines[number - 1], self.width - 9)
             if number == source.now:
                 out.append(self.current(f'{number:5}  {text}'))
             else:
-                out.append(f'  {number:5}  {self.highlight(text, language)}')
+                out.append(f'  {number:5}  {self.highlight(text, source.language)}')
         return out
 
     @cache
@@ -144,7 +152,7 @@ class Painter:
             from pygments.lexers import CLexer, PythonLexer
         except ImportError:
             return text
-        lexer = (PythonLexer if language == 'python' else CLexer)(stripnl=False, ensurenl=False)
+        lexer = (PythonLexer if language == 'Python' else CLexer)(stripnl=False, ensurenl=False)
         return highlight(text, lexer, code_colors()).rstrip('\n')
 
     def variables(self, title: str, pairs: list[tuple[str, str]], limit: int) -> list[str]:
@@ -203,13 +211,13 @@ class Painter:
         if view.logo:
             out += self.logo(view.logo)
         if view.python:
-            out += self.source(view.python, python_rows if view.level != 'c' else min(python_rows, 3), 'python')
+            out += self.source(view.python, python_rows if view.level != 'c' else min(python_rows, 3))
             # Beside C code the C variables matter more, and on a small terminal there is no room for both.
             out += self.variables('Locals', view.locals, variables if view.level != 'c' else variables // 3)
         if view.ops and view.level != 'python':
             out += [self.title('Bytecode'), *self.bytecode(view, op_rows)]
         if view.c:
-            out += self.source(view.c, c_rows, 'c')
+            out += self.source(view.c, c_rows)
             out += self.variables('C locals', view.c_locals, variables)
         if view.values and view.level != 'python':
             out += [self.title('Value stack, top first'), *self.value_rows(view.values, short + 2)]

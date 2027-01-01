@@ -318,6 +318,7 @@ class Session:
         index = reader.index_of(at)
         line = at.line if at.line > 0 else reader.line_of(code, index) or code.first_line
         path = short_path(code.file)
+        title = f'{code.name}()' if code.is_function else code.name
         ops = reader.ops_of_line(at)
         now = next((op for op in ops if op.index == index), None)
         argument = self._argument(at)
@@ -335,7 +336,7 @@ class Session:
                 callee.append(f'   "{found.doc}"')
         lines = file_lines(real_path(code.file))
         return {
-            'python': Source(f'Python · {path}:{line} · {code.name}', lines, line) if lines else None,
+            'python': Source('Python', title, f'{path}:{line}', lines, line) if lines else None,
             'locals': reader.locals(at),
             'ops': shown,
             'explain': explain_op(name, now.family if now else None),
@@ -364,15 +365,15 @@ class Session:
             return
         sal = frame.find_sal()
         file = in_cpython(frame)
+        place = f'{file}:{sal.line}'
         lines = file_lines(sal.symtab.fullname())
         if file == BYTECODES:
             name = self.reader.name_of(self.process.at.op)
             parts = self.reader.cases.get(name, {}).get('parts', [])
             part = next((p for p in parts if p[1] <= sal.line <= p[2]), None)
-            title = f'C · {file}:{sal.line} · ' + (f'{part[0]}, part of ' if part else '')
-            title += name
+            title = f'{part[0]}, part of {name}' if part else name
             first, last = (part[1], part[2] + 1) if part else (sal.line - 8, sal.line + 8)
-            view.c = Source(title, lines, sal.line, max(1, first - 1), last)
+            view.c = Source('C', title, place, lines, sal.line, max(1, first - 1), last)
             if part:
                 # A part starts at its brace, which can be on a line below its name.
                 start = next(i for i in range(part[1] - 1, 0, -1) if re.search(r'\b(op|inst)\(', lines[i]))
@@ -383,7 +384,7 @@ class Session:
         while block.function is None:
             block = block.superblock
         last = max((line for _, line in lines_of(sal.symtab, block.start, block.end)), default=sal.line)
-        view.c = Source(f'C · {file}:{sal.line} · {function.name}', lines, sal.line, function.line - 1 or 1, last)
+        view.c = Source('C', f'{function.name}()', place, lines, sal.line, function.line - 1 or 1, last)
 
         def declared_above(symbol: gdb.Symbol) -> bool:
             """Below the current line, variables hold leftovers."""

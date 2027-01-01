@@ -30,7 +30,7 @@ def step(view: screen.View) -> tuple[str, str]:
             'PUSH_NULL': ('The function itself is on the stack now, ready for the call.', 'on'),
             'CALL': ('SPyC found the C function behind this call, and its file. Go into it.', 'cdv'),
         }.get(next(name for now, name, *_ in view.ops if now), (AWAY, 'pn'))
-    if 'LOAD_NAME' in view.c.title:
+    if 'LOAD_NAME' in view.c.name:
         if 'v_o' in dict(view.c_locals):
             return 'The C code found the module os: v_o in C locals. on runs the rest of this instruction.', 'on'
         return 'This is how CPython runs LOAD_NAME. It is about to look up the name os.', 'cn'

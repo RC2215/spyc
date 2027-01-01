@@ -18,6 +18,7 @@ from .process import EVAL, INTERNAL, OWNED_BY_INTERPRETER, Stop, read, u64, valu
 MASK = ~3
 LOCAL = 200  # characters of a variable: the screen cuts them to its width
 IMMORTAL = 1 << 31
+CO_OPTIMIZED = 1
 
 
 @dataclass
@@ -42,6 +43,7 @@ class Callee:
 class Code:
     address: int
     name: str
+    is_function: bool  # not a module or the body of a class
     file: str
     first_line: int
     words: tuple[int, int]
@@ -99,6 +101,7 @@ class Reader:
         code = Code(
             address,
             self._string(raw['co_qualname']),
+            bool(int(raw['co_flags']) & CO_OPTIMIZED),
             self._string(raw['co_filename']),
             int(raw['co_firstlineno']),
             (start, size),
