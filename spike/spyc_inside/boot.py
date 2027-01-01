@@ -66,6 +66,7 @@ def main() -> None:
     move(session, session.start)
     if not commands:
         return
+    failed = False
     for line in Path(commands).read_text().splitlines():
         if not (line := line.strip()) or line.startswith('#'):
             continue
@@ -74,8 +75,10 @@ def main() -> None:
             gdb.execute(line)
         except gdb.error as error:
             print(error)
+            failed = True
         sys.stdout.flush()
-    gdb.execute('quit')
+    failed = failed or bool(session.raised or process.signal)  # stopped where the script is about to end
+    gdb.execute(f'quit {process.exit_status or int(failed)}')
 
 
 try:

@@ -16,8 +16,23 @@ import gdb
 
 from .dive import OUTSIDE, Diver, in_cpython, inside_cpython, lines_of
 from .explain import explain_op
-from .process import EVAL, FINISH, INSTR, LINE, NEXT, RUN, Exited, Interrupted, Process, Stop, u64, value
-from .reader import Reader, clean_repr, hidden_in_stack, real_path, short_path
+from .process import (
+    EVAL,
+    FINISH,
+    INSTR,
+    LINE,
+    NEXT,
+    RUN,
+    Exited,
+    Interrupted,
+    Process,
+    Stop,
+    Uncaught,
+    code_of,
+    forget_run,
+    value,
+)
+from .reader import LOCAL, MOST_ROWS, Reader, clean_repr, hidden_in_stack, real_path, short_path
 from .screen import Painter, Source, View, plain
 
 TAIL = 1 << 16  # bytes of output that a screen reads
@@ -30,7 +45,8 @@ SPyC shows your script at three depths. Every command moves the program and draw
   Python    pn   pystep      run to the next line, into functions too
             po   pynext      run to the next line of this function
             pf   pyfinish    run until this function returns
-            pb   pybreak     stop at a line: pb N, or pb FILE:N
+            pb   pybreak     stop at a line: pb N, or pb FILE:N. Alone: list the breakpoints
+            pd   pydelete    remove a breakpoint: pd N, or pd FILE:N
             pc   pycontinue  run to the next breakpoint, or to the end
   Bytecode  on   opstep      run to the next bytecode instruction
   C         cdv  cdive       go into the next C function that this instruction calls,
@@ -42,7 +58,8 @@ SPyC shows your script at three depths. Every command moves the program and draw
             view             draw the screen again
             q                quit
 
-Enter repeats the last command. Ctrl-C stops a script that runs too long.
+Enter repeats the last command. Ctrl-C stops a script that runs too long, and then
+"signal SIGINT" gives the Ctrl-C to the script itself.
 Everything else you type is a gdb command: "bt" shows the full C stack, "p NAME" a C variable.
 "help NAME" explains one of them, and "help gdb" lists them."""
 
@@ -74,6 +91,7 @@ class Session:
         self.drawn_stop: Stop | None = None
         self.snapshot: dict = {}
         self.last_op: dict[int, tuple[str, int]] = {}
+        self.raised: list[tuple[str, str, str]] = []  # the call stack of the exception that ends the script
 
     # Python level
 
@@ -89,27 +107,36 @@ class Session:
 
     def pyfinish(self) -> None:
         name = self.reader.frame_code(self.process.at.frame).name
-        self._go(FINISH, 'python')
-        self.message = f'{name} has returned'
+        if self._go(FINISH, 'python').breakpoint:
+            return
+        last = self.reader.base_of(self.reader.name_of(value('spyc_from_op'))).replace('INSTRUMENTED_', '')
+        ends = {'RETURN_VALUE': 'has returned', 'YIELD_VALUE': 'has yielded a value'}
+        self.message = f'{name} {ends.get(last, "has raised an exception, and the script goes on here")}'
 
     def pycontinue(self) -> None:
         self._go(RUN, 'python')
 
-    def _go(self, mode: int, level: str) -> None:
+    def _go(self, mode: int, level: str) -> Stop:
         if mode == INSTR:
             self._remember()
         else:
             self.last_op.clear()
-        stop = self.process.go(mode)
+        self.process.go(mode)
+        return self.arrived(level)
+
+    def _follow_library(self, stop: Stop) -> None:
+        """In a library function that the user reached, steps stop too."""
+        code = self.reader.frame_code(stop.frame).address
+        if not self.process.is_user_code(code):
+            self.process.follow(code)
+
+    def arrived(self, level: str) -> Stop:
+        """The program stopped at the hook: read the stop and show this level."""
+        stop = self.process.take()
         self.level = level
         if stop.breakpoint:
             self.message = f'Breakpoint at line {stop.line}'
-        self._forget_left_functions(stop)
-
-    def arrived(self, level: str) -> Stop:
-        """The program stopped at the hook other than by a step of its own: read the stop and show this level."""
-        stop = self.process.take()
-        self.level = level
+            self._follow_library(stop)
         self._forget_left_functions(stop)
         return stop
 
@@ -119,7 +146,7 @@ class Session:
             running = set()
             frame = stop.frame
             while frame and len(running) < 200:
-                running.add(u64(frame) & ~3)
+                running.add(code_of(frame))
                 frame = value(f'(long)((_PyInterpreterFrame *){frame})->previous')
             self.process.unfollow(running)
 
@@ -168,8 +195,16 @@ class Session:
 
     def _instruction_ended(self) -> None:
         before = self.process.at
-        self.arrived('bytecode')
-        self.message = f'{self.reader.name_of(before.op)} is done. This is the next instruction'
+        stop = self.arrived('bytecode')
+        if stop.breakpoint:
+            return
+        if stop.entered and stop.frame != before.frame:
+            self.message = self._entered(stop)
+        else:
+            self.message = f'{self.reader.name_of(before.op)} is done. This is the next instruction'
+
+    def _entered(self, stop: Stop) -> str:
+        return f'Entered {self.reader.frame_code(stop.frame).name}, which is written in Python'
 
     def cdive(self) -> None:
         process = self.process
@@ -190,13 +225,11 @@ class Session:
             landing = self.diver.dive()
             if landing is None:
                 stop = process.take()
-                code = self.reader.frame_code(stop.frame)
-                if not value(f'spyc_is_user_file(((PyCodeObject *){code.address})->co_filename)'):
-                    process.follow(code.address)
+                self._follow_library(stop)
         if landing is None:
             self.level = 'bytecode'
             if stop.entered and stop.frame != before.frame:
-                self.message = f'Entered {code.name}, which is written in Python'
+                self.message = self._entered(stop)
             else:
                 self.message = f'{name} calls no other C function worth a stop. This is the next instruction'
                 self._forget_left_functions(stop)
@@ -212,8 +245,10 @@ class Session:
         frame = gdb.newest_frame()
         if self.process.at_hook() or frame.name() == EVAL:
             raise gdb.GdbError("You are already in the instruction's own code. on goes to the next instruction")
-        while frame.name() != EVAL:
+        while frame is not None and frame.name() != EVAL:
             frame = frame.older()
+        if frame is None:
+            raise gdb.GdbError('No Python code is waiting for this C code')
         self.process.arm()
         if self.process.run_to(frame):
             self._next_line_worth_seeing()
@@ -223,41 +258,85 @@ class Session:
     # Other
 
     def pybreak(self, argument: str) -> None:
-        file, _, line = argument.rpartition(':')
-        if not line.isdigit():
-            raise gdb.GdbError('Usage: pb LINE, or pb FILE:LINE')
-        here = self.reader.frame_code(self.process.at.frame).file
-        path = os.path.join(os.path.dirname(here), file) if file else here
-        if not os.path.isfile(path):
-            raise gdb.GdbError(f'No such file: {path}')
+        breaks = self.process.breaks
+        if not argument:
+            print('\n'.join(f'{short_path(path)}:{line}' for path, line in breaks) or 'No breakpoints')
+            return
+        path, line = self._place(argument, 'pb')
         lines = lines_with_code(path)
-        if int(line) not in lines:
-            later = next((n for n in lines if n > int(line)), None)
+        if line not in lines:
+            later = next((n for n in lines if n > line), None)
             raise gdb.GdbError(
                 f'Line {line} has no code that runs' + (f'. The next one that has is {later}' if later else '')
             )
-        self.process.set_break(path, int(line))
+        if (path, line) not in breaks:
+            self.process.add_break(path, line)
         print(f'SPyC will stop at line {line} of {short_path(path)}')
 
+    def pydelete(self, argument: str) -> None:
+        path, line = self._place(argument, 'pd')
+        if (path, line) not in self.process.breaks:
+            raise gdb.GdbError(f'No breakpoint at line {line} of {short_path(path)}. pb lists them')
+        self.process.remove_break(path, line)
+        print(f'SPyC will not stop at line {line} of {short_path(path)}')
+
+    def _place(self, argument: str, command: str) -> tuple[str, int]:
+        """The real path and the line that the user means by "LINE" or "FILE:LINE"."""
+        file, _, line = argument.rpartition(':')
+        if not line.isdecimal():
+            raise gdb.GdbError(f'Usage: {command} LINE, or {command} FILE:LINE')
+        here = real_path(self.reader.frame_code(self.process.at.frame).file)
+        path = os.path.realpath(os.path.join(os.path.dirname(here), file) if file else here)
+        if not os.path.isfile(path):
+            raise gdb.GdbError(f'No such file: {path}')
+        return path, int(line)
+
     def interrupted(self) -> None:
-        """Ctrl-C: go on to the next instruction of the script if it comes soon, else show where the program is."""
-        if self.process.at_hook():
-            self.arrived('bytecode')
-            return
-        self.process.arm()
-        pid = gdb.selected_inferior().pid
-        timer = subprocess.Popen(['sh', '-c', f'sleep 0.5; kill -INT {pid} 2>&-'], start_new_session=True)
-        try:
-            self.process.resume()
-        finally:
-            timer.kill()
-        if self.process.at_hook():
-            self.arrived('python')
-            self.message = 'Stopped'
-        else:
-            self.process.take_from_c()
-            self.level = 'c'
+        """
+        A signal stopped the program.
+
+        After Ctrl-C, go on to the next instruction of the script if it comes soon. Else, and after a crash, show where
+        the program is.
+        """
+        if self.process.signal == 'SIGINT':
+            self.process.arm()
+            pid = gdb.selected_inferior().pid
+            timer = subprocess.Popen(['sh', '-c', f'sleep 0.5; kill -INT {pid} 2>&-'], start_new_session=True)
+            try:
+                self.process.resume()
+                self.arrived('python')
+                self.message = 'Stopped'
+                return
+            except Interrupted:
+                pass
+            finally:
+                timer.kill()
+        name = self.process.signal
+        self.process.take_from_c()
+        self.level = 'c'
+        if name == 'SIGINT':
             self.message = 'Stopped inside C code. pn goes on to the next Python line'
+        else:
+            self.message = f'The program crashed here with the signal {name}. pc lets it end'
+
+    def uncaught(self, error: int) -> None:
+        """An exception is about to end the script: show the line that raised it, while its variables still exist."""
+        raised = []
+        mine = None
+        for stop in self.process.traceback(error):
+            if len(raised) < MOST_ROWS:
+                raised.append(self.reader.python_row(stop.frame, stop.instr))
+            elif mine:
+                break
+            if not mine and self.process.is_user_code(code_of(stop.frame)):
+                mine = stop
+        if mine is None:  # the script did not start, because of a syntax error
+            self.process.resume()
+            return
+        self.process.at = mine
+        self.raised = raised
+        self.level = 'python'
+        self.message = f'Nothing caught {self.reader.object_text(error, LOCAL)[1]}, raised here. pc lets the script end'
 
     # Drawing
 
@@ -299,15 +378,18 @@ class Session:
     def view(self) -> View:
         process = self.process
         if not process.running:
-            code = process.exit_code
-            end = 'The script has ended' + (f' with exit status {code}' if code else '')
+            end = 'The script has ended'
+            if process.exit_signal:
+                end = f'The script was killed by the signal {process.exit_signal}'
+            elif process.exit_code:
+                end += f' with exit status {process.exit_code}'
             return View('end', output=self.printed(TAIL)[-40:], message=f'{end}. again runs it from the start, q quits')
         at = process.at
         if at != self.drawn_stop:
             self.snapshot = self.read_stop(at)
             self.drawn_stop = at
         view = View(self.level, **self.snapshot, output=self.printed(TAIL)[-8:], message=self.message)
-        view.stack = self.reader.call_stack(at)
+        view.stack = self.raised or self.reader.call_stack(at)
         if self.level == 'c':
             self.add_c(view)
         return view
@@ -316,7 +398,7 @@ class Session:
         reader = self.reader
         code = reader.frame_code(at.frame)
         index = reader.index_of(at)
-        line = at.line if at.line > 0 else reader.line_of(code, index) or code.first_line
+        line = at.line if at.line > 0 else reader.nearest_line(code, index)
         path = short_path(code.file)
         title = f'{code.name}()' if code.is_function else code.name
         ops = reader.ops_of_line(at)
@@ -514,7 +596,9 @@ class Command(gdb.Command):
 
     def invoke(self, argument: str, from_tty: bool) -> None:
         session = self.session
-        if not self.argument and argument:
+        if self.argument:
+            self.dont_repeat()
+        elif argument:
             raise gdb.GdbError(f'{self.name} takes no arguments')
         if not session.process.running:
             raise gdb.GdbError('The script has ended. again runs it from the start, q quits')
@@ -525,13 +609,15 @@ class Command(gdb.Command):
 
 
 def move(session: Session, action) -> None:
-    try:
-        action()
-    except Exited:
-        pass
-    except Interrupted:
-        with suppress(Exited):
-            session.interrupted()
+    session.raised = []
+    with suppress(Exited):
+        try:
+            try:
+                action()
+            except Interrupted:
+                session.interrupted()
+        except Uncaught as end:
+            session.uncaught(*end.args)
     try:
         session.show()
     except Exception as error:  # noqa: BLE001 - the program has moved: say so instead of losing the session
@@ -586,6 +672,8 @@ def register(session: Session) -> None:
             Command(name, action, session)
     for name in ('pybreak', 'pb'):
         Command(name, session.pybreak, session, argument=True)
+    for name in ('pydelete', 'pd'):
+        Command(name, session.pydelete, session, argument=True)
     Plain('view', session.show)
     Plain('output', lambda: print('\n'.join(session.printed())))
     Plain('again', lambda: again(session))
@@ -594,14 +682,18 @@ def register(session: Session) -> None:
     def after_gdb_command(event) -> None:
         session.moved = True
 
+    def settle() -> None:
+        if command := session.process.goes_on_with():
+            session.process.resume(command)
+        if session.process.at_hook():
+            session.arrived('bytecode')
+        else:
+            session.level = 'c'
+
     def redraw() -> None:
         # One of gdb's own commands moved the program: the screen must not show the old place.
         if session.moved and session.process.running:
-            if session.process.at_hook():
-                session.arrived('bytecode')
-            else:
-                session.level = 'c'
-            session.show()
+            move(session, settle)
         session.reached_prompt()
 
     gdb.events.cont.connect(session.left_prompt)
@@ -617,4 +709,16 @@ def again(session: Session) -> None:
     session.process.reset()
     session.last_op.clear()
     session.drawn_stop = None
+    forget_run()
+    session.reader.codes.clear()
+    session.diver.outside = 0
+    linecache.checkcache()  # the files may have been edited
+    breaks = session.process.breaks
+    lines = {file: lines_with_code(file) for file in {file for file, _ in breaks}}
+    gone = [(file, line) for file, line in breaks if line not in lines[file]]
+    for place in gone:
+        session.process.remove_break(*place)
+    if gone:
+        places = ', '.join(f'{short_path(file)}:{line}' for file, line in gone)
+        session.message = f'Removed breakpoints, because no code runs there any more: {places}'
     move(session, session.start)

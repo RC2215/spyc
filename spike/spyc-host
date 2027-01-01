@@ -71,6 +71,13 @@ uninstall() {
     echo 'Removed the spyc command and its image. To free the build cache of all your projects too: docker builder prune'
 }
 
+# A rule such as IST-2IDT,M3.4.4/26,M10.5.0, which needs no files in the image. It is the last line of a zone file.
+time_zone() {
+    local file=/etc/localtime
+    [[ ${TZ-} && -f /usr/share/zoneinfo/${TZ#:} ]] && file=/usr/share/zoneinfo/${TZ#:}
+    [[ ! -f $file ]] || tail -n 1 "$file"
+}
+
 # The same path inside as outside, so that the paths the script gets and prints are the real ones.
 mount() {
     case $1/ in
@@ -78,11 +85,12 @@ mount() {
             /bin/* | /lib/* | /lib64/* | /sbin/* | /etc/* | /proc/* | /sys/* | /dev/*)
             fail "cannot work in $1, SPyC needs its own files there. Use another directory" ;;
     esac
-    options+=(--mount "type=bind,\"source=$1\",\"target=$1\"")
+    local path=${1//\"/\"\"} # the value is a line of CSV
+    options+=(--mount "type=bind,\"source=$path\",\"target=$path\"")
 }
 
 mount_readonly() { # FILE_OR_DIRECTORY TARGET
-    options+=(--mount "type=bind,\"source=$1\",target=$2,readonly")
+    options+=(--mount "type=bind,\"source=${1//\"/\"\"}\",target=$2,readonly")
 }
 
 run() { # DIRECTORY SPYC_ARGUMENTS...
@@ -97,7 +105,8 @@ $container"
 }
 
 commands=()
-options=(-i --rm -u "$(id -u):$(id -g)")
+# On the host's network, localhost is this machine for the script too.
+options=(-i --rm --network host -e "TZ=$(time_zone)" -u "$(id -u):$(id -g)")
 case ${1-} in
     '' | -h | --help) echo "$usage"; exit ;;
     --build) build_image; exit ;;

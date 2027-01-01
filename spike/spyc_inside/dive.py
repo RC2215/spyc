@@ -15,7 +15,7 @@ from functools import cache
 
 import gdb
 
-from .process import EVAL, INTERNAL, Interrupted, Process
+from .process import EVAL, INTERNAL, Interrupted, Process, per_run
 
 LAND, INSIDE, SKIP, OUTSIDE = range(4)
 
@@ -72,7 +72,7 @@ class Landing:
     name: str
 
 
-@cache
+@per_run
 def calls_of(start: int, end: int) -> list[tuple[int, str]]:
     architecture = gdb.newest_frame().architecture()
     found = []
@@ -101,7 +101,7 @@ def inside_cpython(symtab: gdb.Symtab) -> str:
     return path[len(root) :] if path.startswith(root) else ''
 
 
-@cache
+@per_run
 def name_at(address: int) -> tuple[str, str]:
     """The function at an address and its source file, both empty when unknown."""
     block = gdb.block_for_pc(address)
@@ -143,7 +143,7 @@ def static_target(operand: str) -> int | None:
     return behind_stub(int(match[1], 16)) if match else None
 
 
-@cache
+@per_run
 def behind_stub(address: int) -> int:
     """
     The function of CPython that a call really reaches, or the address as it is.
@@ -165,7 +165,7 @@ def calls_in(address: int) -> list[tuple[int, str]]:
     return calls_of(block.start, block.end)
 
 
-@cache
+@per_run
 def worth_a_look(target: int) -> bool:
     """
     Whether a call can lead to a landing.
@@ -182,7 +182,7 @@ def worth_a_look(target: int) -> bool:
     )
 
 
-@cache
+@per_run
 def lines_of(symtab: gdb.Symtab, start: int, end: int) -> list[tuple[int, int]]:
     """The (address, line) pairs of a function. A file's whole table is long, and is read once per function."""
     return sorted((row.pc, row.line) for row in symtab.linetable() if start <= row.pc < end)

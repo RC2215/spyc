@@ -6,16 +6,19 @@ import json
 import os
 import re
 import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
+from itertools import islice
 from pathlib import Path
 
 import gdb
 
 from .dive import INSIDE, in_cpython, judge, name_at
-from .process import EVAL, INTERNAL, OWNED_BY_INTERPRETER, Stop, read, u64, value
+from .process import EVAL, INTERNAL, MASK, OWNED_BY_INTERPRETER, Stop, code_of, per_run, read, u64, value
+from .screen import MOST_LOCALS
 
-MASK = ~3
+MOST_ROWS = 40  # of the call stack
 LOCAL = 200  # characters of a variable: the screen cuts them to its width
 IMMORTAL = 1 << 31
 CO_OPTIMIZED = 1
@@ -65,7 +68,7 @@ class Reader:
         self.cases = json.loads((source / 'spyc_cases.json').read_text())
         self.source = source
         self.opnames = {int(number): name for number, name in self.tables['opnames'].items()}
-        self._codes: dict[tuple[int, int, int], Code] = {}
+        self.codes: dict[tuple[int, int, int], Code] = {}
 
     # Code
 
@@ -75,7 +78,7 @@ class Reader:
     def base_of(self, name: str) -> str:
         return self.tables['base'].get(name, name)
 
-    @cache
+    @per_run
     def ranges(self, op: int) -> list[tuple[int, int]]:
         """The machine code of an instruction in the eval loop, and of the generic form it can fall back to."""
         table = struct.unpack('<256Q', read(value(f'(long)&{EVAL}::opcode_targets_table'), 2048))
@@ -90,8 +93,8 @@ class Reader:
         raw = gdb.Value(address).cast(gdb.lookup_type('PyCodeObject').pointer())
         # The address alone is not an identity: a freed code object's memory is used again.
         key = (address, int(raw['co_linetable']), int(raw['co_names']))
-        if key in self._codes:
-            return self._codes[key]
+        if key in self.codes:
+            return self.codes[key]
         size = int(raw['ob_base']['ob_size'])
         start = int(raw['co_code_adaptive'].address)
         table = raw['co_linetable'].cast(gdb.lookup_type('PyBytesObject').pointer())
@@ -110,7 +113,7 @@ class Reader:
             self._tuple(raw['co_localsplusnames']),
             int(raw['co_nlocalsplus']),
         )
-        self._codes[key] = code
+        self.codes[key] = code
         return code
 
     def _string(self, pointer) -> str:
@@ -139,11 +142,16 @@ class Reader:
         return found
 
     def frame_code(self, frame: int) -> Code:
-        return self.code(u64(frame) & MASK)
+        return self.code(code_of(frame))
 
     @staticmethod
     def line_of(code: Code, index: int) -> int | None:
         return next((line for start, end, line in code.lines if start <= index < end), None)
+
+    def nearest_line(self, code: Code, index: int) -> int:
+        """The line of an instruction. Where an exception arrives there is none: the line that handles it follows."""
+        later = (line for _, end, line in code.lines if end > index and line)
+        return next(later, None) or code.first_line
 
     def ops_of_line(self, stop: Stop) -> list[Op]:
         """The instructions of the current line that are next to the current one."""
@@ -270,8 +278,11 @@ class Reader:
         return name.rpartition('.')[2], text.replace('\n', '\\n')
 
     def locals(self, stop: Stop) -> list[tuple[str, str]]:
+        """The variables of the frame. One more than MOST_LOCALS means that there are others."""
+        return list(islice(self._variables(stop), MOST_LOCALS + 1))
+
+    def _variables(self, stop: Stop) -> Iterator[tuple[str, str]]:
         code = self.frame_code(stop.frame)
-        pairs = []
         if code.name == '<module>':
             names = gdb.parse_and_eval(f'((_PyInterpreterFrame *){stop.frame})->f_globals')
             hidden = {'function', 'type', 'module', 'builtin_function_or_method'}
@@ -281,8 +292,8 @@ class Reader:
                     continue
                 kind, text = self.object_text(int(item._gdbval), LOCAL)
                 if kind not in hidden:
-                    pairs.append((name, text))
-            return pairs
+                    yield name, text
+            return
         base = stop.frame + self._offset('localsplus')
         for i, bits in enumerate(struct.unpack(f'<{code.local_count}Q', read(base, 8 * code.local_count))):
             if bits & MASK:
@@ -290,8 +301,7 @@ class Reader:
                 if kind == 'cell':
                     inside = value(f'(long)((PyCellObject *){bits & MASK})->ob_ref')
                     text = self.object_text(inside, LOCAL)[1] if inside else 'not set'
-                pairs.append((code.local_names[i], text))
-        return pairs
+                yield code.local_names[i], text
 
     # Functions
 
@@ -351,7 +361,7 @@ class Reader:
             return Callee(f'{name}(...), which creates an object of this class', 'Python' if heap else 'C')
         return Callee(f'an object of type {kind}', '?')
 
-    @cache
+    @per_run
     def _implementation(self, address: int) -> gdb.Symbol | None:
         """The C function at an address. A generated argument-parsing wrapper gives the function it wraps."""
         block = gdb.block_for_pc(address)
@@ -362,21 +372,24 @@ class Reader:
 
     # Stacks
 
+    def python_row(self, frame: int, instr: int) -> tuple[str, str, str]:
+        """A row of the call stack: a Python function, and the instruction that it is at."""
+        code = self.frame_code(frame)
+        line = self.nearest_line(code, (instr - code.words[0]) // 2)
+        return 'py', code.name, f'{short_path(code.file)}:{line}'
+
     def call_stack(self, stop: Stop) -> list[tuple[str, str, str]]:
         """Newest first: (c or py, function, place). C and Python functions as they really call each other."""
         rows = []
         # RETURN_VALUE clears the frame before the instruction is over: from there on, its caller is the newest.
-        frame = stop.frame if u64(stop.frame) & MASK else value('(long)spyc_at.tstate->current_frame')
+        frame = stop.frame if code_of(stop.frame) else value('(long)spyc_at.tstate->current_frame')
         c_frame = gdb.newest_frame()
-        while c_frame is not None and frame and len(rows) < 40:
+        while c_frame is not None and frame and len(rows) < MOST_ROWS:
             name = c_frame.name()
             if name == EVAL:
-                while frame and len(rows) < 40 and self.owner(frame) != OWNED_BY_INTERPRETER:
-                    code = self.frame_code(frame)
-                    index = (
-                        stop.instr if frame == stop.frame else u64(frame + self._offset('instr_ptr'))
-                    ) - code.words[0]
-                    rows.append(('py', code.name, f'{short_path(code.file)}:{self.line_of(code, index // 2) or "?"}'))
+                while frame and len(rows) < MOST_ROWS and self.owner(frame) != OWNED_BY_INTERPRETER:
+                    instr = stop.instr if frame == stop.frame else u64(frame + self._offset('instr_ptr'))
+                    rows.append(self.python_row(frame, instr))
                     frame = u64(frame + self._offset('previous'))
                 frame = u64(frame + self._offset('previous')) if frame else 0
             elif name and name not in INTERNAL and not hidden_in_stack(c_frame):

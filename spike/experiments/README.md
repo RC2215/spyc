@@ -2,6 +2,7 @@
 
 Throwaway scripts. CPython 3.15.3 with `-O0 -g3`, gdb 15.1, lldb 18.1.3, rr 5.9.0, Ubuntu 24.04, x86-64, 4 cores of a cloud VM.
 `run.sh CANDIDATE SCRIPT` expects the builds and copies of these files under `~/w`: adjust the paths before reuse.
+The scripts that write `spyc_script` need the hook as it was then: today it has `spyc_root` instead.
 
 `oracle.py` is the reference: a breakpoint at the first machine instruction of every opcode, in an unmodified CPython.
 Each candidate logs function, offset and opcode of every instruction, and is compared with it line by line.

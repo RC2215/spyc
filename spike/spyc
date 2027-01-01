@@ -3,7 +3,8 @@
 
 usage: spyc [--commands FILE] SCRIPT [ARGS...]
 
---commands FILE  run the commands in FILE, print each screen and exit
+--commands FILE  run the commands in FILE, print each screen and exit with the status of the script, or with 1 if a
+                 command failed or an error stopped the script
 """
 
 import contextlib

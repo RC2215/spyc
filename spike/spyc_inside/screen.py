@@ -48,6 +48,7 @@ YYYYYY............YYYYYY
 ........YYYYYYYY........
 ..........YYYY..........""".split('\n')
 SLASHES = (('mark', r'  /\  '), ('mark', r' //\\ '), ('now', r' \\// '), ('now', r'  \/  '))
+MOST_LOCALS = 50  # the reader gives one more when there are others
 KEYS = {
     'python': 'pn next line · po step over calls · pf finish function · on bytecode · pb N break · pc continue',
     'bytecode': 'on next instruction · cdv into the C function · cn its C line by line · pn next Python line',
@@ -160,13 +161,15 @@ class Painter:
         if not pairs or not limit:
             return []
         width = min(24, max(len(name) for name, _ in pairs[:limit]))
-        return [self.title(title), *self.first([self.cut(f'  {name:{width}} = {text}') for name, text in pairs], limit)]
+        rows = [self.cut(f'  {name:{width}} = {text}') for name, text in pairs]
+        return [self.title(title), *self.first(rows, limit, others=len(pairs) > MOST_LOCALS)]
 
-    def first(self, rows: list[str], limit: int) -> list[str]:
-        """The first rows, and how many there are after them."""
+    def first(self, rows: list[str], limit: int, others: bool = False) -> list[str]:
+        """The first rows, and how many come after them. With others, the last row only says that there are more."""
         if len(rows) <= limit + 1:
             return rows
-        return [*rows[:limit], self.paint('dim', f'  and {len(rows) - limit} more')]
+        more = f'{len(rows) - limit - 1}+' if others else len(rows) - limit
+        return [*rows[:limit], self.paint('dim', f'  and {more} more')]
 
     def draw(self, view: View) -> str:
         """The screen at its full size, or with smaller windows until it fits the terminal, then with a smaller logo."""
@@ -289,5 +292,6 @@ def code_colors():
 
 
 def plain(text: str) -> str:
-    """Program output without terminal control sequences."""
-    return re.sub(r'\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*\x07|.)', '', text).replace('\r', '')
+    """Program output without terminal control sequences. Of text that a progress bar rewrites, only the last stays."""
+    text = re.sub(r'\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*\x07|.)', '', text)
+    return '\n'.join(line.rstrip('\r').rpartition('\r')[2] for line in text.split('\n'))

@@ -73,7 +73,8 @@ there you can go on to the C of `os.stat`.
 | Python | `pn` | Run to the next line, into functions too |
 | | `po` | Run to the next line of this function |
 | | `pf` | Run until this function returns |
-| | `pb N`, `pb FILE:N` | Stop at a line |
+| | `pb N`, `pb FILE:N` | Stop at a line, in any file and in any thread. `pb` alone lists the breakpoints |
+| | `pd N`, `pd FILE:N` | Remove a breakpoint |
 | | `pc` | Run to the next breakpoint, or to the end |
 | Bytecode | `on` | Run to the next bytecode instruction |
 | C | `cdv` | Go into the next C function that this instruction calls, or into a Python function of a library |
@@ -81,22 +82,30 @@ there you can go on to the C of `os.stat`.
 | | `cr` | Finish the C functions, back to the instruction's own C code |
 | Other | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |
 
-Enter repeats the last command. Ctrl-C stops a script that runs too long. Everything else you type is a gdb command.
+Enter repeats the last command. Ctrl-C stops a script that runs too long, and then `signal SIGINT` gives the Ctrl-C to
+the script itself. Everything else you type is a gdb command.
 
-`spyc --commands FILE SCRIPT` runs the commands in FILE and prints every screen, without a terminal.
+When nothing catches an exception, SPyC stops at the line that raised it, with its variables. When C code crashes, it
+stops at the C line that crashed.
+
+`spyc --commands FILE SCRIPT` runs the commands in FILE and prints every screen, without a terminal. It exits with the
+status of the script, or with 1 if a command failed or an error stopped the script.
 
 ## Limits
 
 - The script sees the files under the current directory and under its own directory. The rest of your files are not in
-  the container, and neither are your environment variables.
+  the container, and neither are your environment variables and programs such as `git`.
+- `localhost` is your machine, but with Docker Desktop it can be Docker's own virtual machine.
 - Python files under the script's directory are yours: SPyC stops in them. Installed packages run without stops, until
   you enter one of their functions with `cdv`.
-- Only the main thread is followed. `python -m` and `python -c` are not supported.
+- Steps follow one thread: the main one, or the last one that stopped at a breakpoint. The processes that the script
+  starts run without stops.
+- `python -m` and `python -c` are not supported.
 - The script prints to a file, so `sys.stdout.isatty()` is False. `input()` works.
 - CPython is built without optimization, so do not measure speed with it.
 - C variables that have no value yet, or no longer have one, can show whatever was in memory.
 - The one-line explanations are samples, and cover the common instructions only.
-- Third-party packages have to be importable by this CPython 3.15: the image has none.
+- Third-party packages have to be importable by this CPython 3.15: the image has none. `tkinter` is missing too.
 
 ## What is here
 
