@@ -61,7 +61,7 @@ SPyC shows your script at three depths. Every command moves the program and draw
                              cdv all: stop in what prepares the arguments too.
                              cdv skip: from there, go on to the function
             cn   cstep       run to the next C line, without going into calls
-            cr   pyreturn    finish the C functions, back to the instruction's own C code
+            cr   creturn     finish the C functions, back to the instruction's own C code
   Other     output           everything the script printed
             view             draw the screen again
             vars             print all the variables, when the screen has room only for some
@@ -288,7 +288,7 @@ class Session:
         else:
             self.message = f'{call.name}() ended without its own code. This is the next instruction'
 
-    def pyreturn(self) -> None:
+    def creturn(self) -> None:
         frame = gdb.newest_frame()
         if self.process.at_hook() or frame.name() == EVAL:
             raise gdb.GdbError("You are already in the instruction's own code. bn goes to the next instruction")
@@ -813,7 +813,7 @@ def register(session: Session) -> None:
         ('pycontinue', 'pc'): session.pycontinue,
         ('bcstep', 'bn'): session.bcstep,
         ('cstep', 'cn'): session.cstep,
-        ('pyreturn', 'cr'): session.pyreturn,
+        ('creturn', 'cr'): session.creturn,
     }
     for names, action in steps.items():
         for name in names:
