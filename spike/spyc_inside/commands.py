@@ -64,6 +64,7 @@ SPyC shows your script at three depths. Every command moves the program and draw
   Other     again            run the script again from the start
             output           everything the script printed
             view             draw the screen again
+            vars             print all the variables, when the screen has room only for some
             link             print the address on GitHub of the function that you are in
             q                quit
 
@@ -500,10 +501,23 @@ class Session:
             rows.append((mark, label or (pushed[-1 - depth] if depth < len(pushed) else ''), kind, text, note))
         return rows
 
-    def link(self) -> None:
-        """Print the address of the source of the function that the screen shows."""
+    def check_running(self) -> None:
         if not self.process.running:
             raise gdb.GdbError(ENDED)
+
+    def vars(self) -> None:
+        """Print the windows of the variables without a limit on their rows."""
+        self.check_running()
+        view = View(self.level, locals=list(self.reader.variables(self.process.at)))
+        if self.level == 'c':
+            self.add_c(view)
+        windows = ('Locals', view.locals), ('C locals', view.c_locals)
+        rows = [row for title, pairs in windows for row in self.painter.variables(title, pairs, len(pairs))]
+        print('\n'.join(rows) or 'No variables here')
+
+    def link(self) -> None:
+        """Print the address of the source of the function that the screen shows."""
+        self.check_running()
         if self.level == 'c' and (frame := shown_c_frame()):
             file, line = in_cpython(frame), frame.function().line
             if file == BYTECODES:
@@ -736,8 +750,7 @@ class Command(gdb.Command):
         elif argument and argument not in self.words:
             takes = ' or '.join(self.words)
             raise gdb.GdbError(f'{self.name} takes ' + (f'only {takes}' if takes else 'no arguments'))
-        if not session.process.running:
-            raise gdb.GdbError(ENDED)
+        session.check_running()
         if self.argument:
             self.action(argument)
             return
@@ -812,6 +825,7 @@ def register(session: Session) -> None:
     for name in ('pydelete', 'pd'):
         Command(name, session.pydelete, session, argument=True)
     Plain('view', session.show)
+    Plain('vars', session.vars)
     Plain('link', session.link)
     Plain('output', lambda: print('\n'.join(session.printed())))
     Plain('again', lambda: again(session))

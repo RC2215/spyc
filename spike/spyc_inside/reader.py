@@ -282,10 +282,10 @@ class Reader:
         return name.rpartition('.')[2], text.replace('\n', '\\n')
 
     def locals(self, stop: Stop) -> list[tuple[str, str]]:
-        """The variables of the frame. One more than MOST_LOCALS means that there are others."""
-        return list(islice(self._variables(stop), MOST_LOCALS + 1))
+        """The first variables of the frame. One more than MOST_LOCALS means that there are others."""
+        return list(islice(self.variables(stop), MOST_LOCALS + 1))
 
-    def _variables(self, stop: Stop) -> Iterator[tuple[str, str]]:
+    def variables(self, stop: Stop) -> Iterator[tuple[str, str]]:
         code = self.frame_code(stop.frame)
         if code.name == '<module>':
             names = gdb.parse_and_eval(f'((_PyInterpreterFrame *){stop.frame})->f_globals')

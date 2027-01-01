@@ -165,14 +165,19 @@ class Painter:
             return []
         width = min(24, max(len(name) for name, _ in pairs[:limit]))
         rows = [self.cut(f'  {name:{width}} = {text}') for name, text in pairs]
-        return [self.title(title), *self.first(rows, limit, others=len(pairs) > MOST_LOCALS)]
+        return [self.title(title), *self.first(rows, limit, len(pairs) > MOST_LOCALS, ': vars shows all')]
 
-    def first(self, rows: list[str], limit: int, others: bool = False) -> list[str]:
-        """The first rows, and how many come after them. With others, the last row only says that there are more."""
+    def first(self, rows: list[str], limit: int, others: bool = False, hint: str = '') -> list[str]:
+        """
+        The first rows, and how many come after them.
+
+        :param others: Whether the last row only says that there are more.
+        :param hint: How to see them.
+        """
         if len(rows) <= limit + 1:
             return rows
         more = f'{len(rows) - limit - 1}+' if others else len(rows) - limit
-        return [*rows[:limit], self.paint('dim', f'  and {more} more')]
+        return [*rows[:limit], self.paint('dim', f'  and {more} more{hint}')]
 
     def draw(self, view: View) -> str:
         """The screen at its full size, or with smaller windows until it fits the terminal, then with a smaller logo."""
