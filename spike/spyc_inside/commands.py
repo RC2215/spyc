@@ -42,7 +42,7 @@ TAIL = 1 << 16  # bytes of output that a screen reads
 GENERATED = 'Python/generated_cases_plain.c.h'
 BYTECODES = 'Python/bytecodes.c'
 HOOK = '#include "spyc_hook'  # the lines that SPyC adds to CPython's source
-ENDED = 'The script has ended. again runs it from the start, q quits'
+ENDED = 'The script has ended. pr runs it from the start, q quits'
 PROMPT = '(spyc) '
 HELP = """\
 SPyC shows your script at three depths. Every command moves the program and draws the screen again.
@@ -53,6 +53,7 @@ SPyC shows your script at three depths. Every command moves the program and draw
             pb   pybreak     stop at a line: pb N, or pb FILE:N. Alone: list the breakpoints
             pd   pydelete    remove a breakpoint: pd N, or pd FILE:N
             pc   pycontinue  run to the next breakpoint, or to the end
+            pr   pyrestart   run the script again from the start
   Bytecode  on   opstep      run to the next bytecode instruction
   C         cdv  cdive       go into the next C function that this instruction calls,
                              or into a Python function of a library.
@@ -61,8 +62,7 @@ SPyC shows your script at three depths. Every command moves the program and draw
                              cdv skip: from there, go on to the function
             cn   cstep       run to the next C line, without going into calls
             cr   pyreturn    finish the C functions, back to the instruction's own C code
-  Other     again            run the script again from the start
-            output           everything the script printed
+  Other     output           everything the script printed
             view             draw the screen again
             vars             print all the variables, when the screen has room only for some
             link             print the address on GitHub of the function that you are in
@@ -432,7 +432,7 @@ class Session:
                 end = f'The script was killed by the signal {process.exit_signal}'
             elif process.exit_code:
                 end += f' with exit status {process.exit_code}'
-            return View('end', output=self.printed(TAIL)[-40:], message=f'{end}. again runs it from the start, q quits')
+            return View('end', output=self.printed(TAIL)[-40:], message=f'{end}. pr runs it from the start, q quits')
         at = process.at
         if at != self.drawn_stop:
             self.snapshot = self.read_stop(at)
@@ -828,7 +828,8 @@ def register(session: Session) -> None:
     Plain('vars', session.vars)
     Plain('link', session.link)
     Plain('output', lambda: print('\n'.join(session.printed())))
-    Plain('again', lambda: again(session))
+    for name in ('pyrestart', 'pr'):
+        Plain(name, lambda: pyrestart(session))
     Help()
 
     def after_gdb_command(event) -> None:
@@ -855,7 +856,7 @@ def register(session: Session) -> None:
         gdb.Thread(target=follow_size, args=(session,), daemon=True).start()
 
 
-def again(session: Session) -> None:
+def pyrestart(session: Session) -> None:
     if session.process.running:
         gdb.execute('kill', to_string=True)
     session.process.reset()

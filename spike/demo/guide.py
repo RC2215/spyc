@@ -8,7 +8,7 @@ import textwrap
 
 from . import screen
 
-AWAY = 'This place is not on the way of the demo. Look around: pn comes back to Python, and again starts over.'
+AWAY = 'This place is not on the way of the demo. Look around: pn comes back to Python, and pr starts over.'
 
 
 def step(view: screen.View) -> tuple[str, str]:

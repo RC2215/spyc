@@ -45,7 +45,7 @@ SPYC_HOME=~/spyc-home spyc/spike/spyc my_script.py
 ## Try this first
 
 `spyc --demo` runs the session in the picture above. Under each screen it says what you see and what to type next. You
-can also type anything else, and `again` starts over.
+can also type anything else, and `pr` starts over.
 
 The script is `examples/getcwd.py`, which calls `os.getcwd()`, a function that is written in C. These are the steps:
 
@@ -77,6 +77,7 @@ turns the path into what Linux needs, type `cdv all`, and `cdv skip` when you ha
 | | `pb N`, `pb FILE:N` | Stop at a line, in any file and in any thread. `pb` alone lists the breakpoints |
 | | `pd N`, `pd FILE:N` | Remove a breakpoint |
 | | `pc` | Run to the next breakpoint, or to the end |
+| | `pr` | Run the script again from the start |
 | Bytecode | `on` | Run to the next bytecode instruction |
 | C | `cdv` | Go into the next C function that this instruction calls, or into a Python function of a library. At a `CALL` it goes straight to the function that does the work |
 | | `cdv all` | The same, but stop in the functions that prepare the arguments of a `CALL` too |
@@ -85,7 +86,7 @@ turns the path into what Linux needs, type `cdv all`, and `cdv skip` when you ha
 | | `cr` | Finish the C functions, back to the instruction's own C code |
 | Other | `vars` | Print all the variables, when the screen has room only for some |
 | | `link` | Print the address on GitHub of the function that you are in: C code, or a function of Python's library |
-| | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |
+| | `output`, `view`, `help`, `q` | Everything the script printed, redraw, help, quit |
 
 Enter repeats the last command. After `cdv skip` it goes on as `cdv`. Ctrl-C stops a script that runs too long, and then
 `signal SIGINT` gives the Ctrl-C to the script itself. Everything else you type is a gdb command.
