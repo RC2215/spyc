@@ -95,6 +95,7 @@ class Session:
         # Only on the first screen, and the blocks only where they can be drawn.
         blocks = painter.color and gdb.host_charset() == 'UTF-8'
         self.logo = ('blocks' if blocks else 'slashes') if clear else ''
+        self.typed = 0  # lines, until the last command
         self.drawn: View | None = None  # since the last prompt
         self.at_prompt: View | None = None  # right above the prompt, while gdb waits there
         self.drawn_stop: Stop | None = None
@@ -170,9 +171,23 @@ class Session:
     # C level
 
     def cstep(self) -> None:
-        if self.process.at_hook():
-            self._begin_instruction()
-        self._next_line_worth_seeing()
+        call = self._begin_instruction() if self.process.at_hook() else self._call_ahead()
+        if call is None:
+            self._next_line_worth_seeing()
+            return
+        begins = gdb.Breakpoint(f'*{call.entry}', internal=True)
+        begins.ignore_count = 1 << 30  # only counts
+        try:
+            self._next_line_worth_seeing()
+            if self.process.running and not self.process.at_hook() and not begins.hit_count:
+                self.diver.ahead = gdb.newest_frame().pc(), call
+        finally:
+            begins.delete()
+
+    def _call_ahead(self) -> CCall | None:
+        """The call that the current instruction is going to make, when cn stopped in its own code before it."""
+        pc, call = self.diver.ahead
+        return call if gdb.newest_frame().pc() == pc else None
 
     def _begin_instruction(self) -> CCall | None:
         self._remember()
@@ -218,14 +233,15 @@ class Session:
             if found := self.reader.preparing():
                 self._reach(*found)
                 return
-            if not process.at_hook() or not self.reader.c_call(process.at, *self.reader.operation(process.at)):
+            at_call = process.at_hook() and self.reader.c_call(process.at, *self.reader.operation(process.at))
+            if not at_call and not self._call_ahead():
                 raise gdb.GdbError('No arguments are being prepared here. cdv goes into the next C function')
-        if process.at_hook():
-            call = self._begin_instruction()
-            if call and how != 'all':
-                self._reach(call, gdb.newest_frame(), process.at)
-                return
-        elif self.diver.outside == gdb.newest_frame().pc():
+        begins = process.at_hook()
+        call = self._begin_instruction() if begins else self._call_ahead()
+        if call and how != 'all':
+            self._reach(call, gdb.newest_frame(), process.at)
+            return
+        if not begins and self.diver.outside == gdb.newest_frame().pc():
             self.level = 'c'
             if call := self.diver.enter_kernel():
                 self.message = f'The C library asks Linux for the system call {call}. "man 2 {call}" tells more'
@@ -425,6 +441,8 @@ class Session:
         if found := self.reader.preparing():
             view.skip = f'the C code of {found[0].name}()'
         if self.level == 'c':
+            call = self._call_ahead()
+            view.dive = self.dive_hint(None, call) if call else 'the next C function'
             self.add_c(view)
         return view
 
@@ -553,6 +571,15 @@ def terminal_size() -> os.terminal_size:
         return os.get_terminal_size(1)
     except OSError:
         return os.terminal_size((80, 24))
+
+
+def lines_typed() -> int:
+    """Grows with each line that the user types. Enter that repeats a command is not one of them. 0 is unknown."""
+    try:
+        readline = ctypes.CDLL(None)  # the one that gdb itself uses
+        return sum(ctypes.c_int.in_dll(readline, name).value for name in ('history_base', 'history_length'))
+    except ValueError:
+        return 0
 
 
 def redisplay_prompt() -> None:
@@ -684,21 +711,26 @@ class Command(gdb.Command):
     :param action: The session's method.
     :param session: The session.
     :param argument: Whether it takes an argument and does not move the program.
-    :param words: The words that it can take.
+    :param words: The words that it can take, each with the word for Enter that repeats the command.
     """
 
     def __init__(
-        self, name: str, action, session: Session, argument: bool = False, words: tuple[str, ...] = ()
+        self, name: str, action, session: Session, argument: bool = False, words: dict[str, str] | None = None
     ) -> None:
         super().__init__(name, gdb.COMMAND_RUNNING)
         self.name = name
         self.action = action
         self.session = session
         self.argument = argument
-        self.words = words
+        self.words = words or {}
 
     def invoke(self, argument: str, from_tty: bool) -> None:
         session = self.session
+        typed = lines_typed()
+        repeated = from_tty and 0 < typed == session.typed
+        session.typed = typed
+        if repeated:
+            argument = self.words.get(argument, argument)
         if self.argument:
             self.dont_repeat()
         elif argument and argument not in self.words:
@@ -774,7 +806,7 @@ def register(session: Session) -> None:
         for name in names:
             Command(name, action, session)
     for name in ('cdive', 'cdv'):
-        Command(name, session.cdive, session, words=('all', 'skip'))
+        Command(name, session.cdive, session, words={'all': 'all', 'skip': ''})
     for name in ('pybreak', 'pb'):
         Command(name, session.pybreak, session, argument=True)
     for name in ('pydelete', 'pd'):
@@ -817,7 +849,7 @@ def again(session: Session) -> None:
     session.drawn_stop = None
     forget_run()
     session.reader.codes.clear()
-    session.diver.outside = 0
+    session.diver.forget()
     linecache.checkcache()  # the files may have been edited
     breaks = session.process.breaks
     lines = {file: lines_with_code(file) for file in {file for file, _ in breaks}}

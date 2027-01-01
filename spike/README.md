@@ -86,8 +86,8 @@ turns the path into what Linux needs, type `cdv all`, and `cdv skip` when you ha
 | Other | `link` | Print the address on GitHub of the function that you are in: C code, or a function of Python's library |
 | | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |
 
-Enter repeats the last command. Ctrl-C stops a script that runs too long, and then `signal SIGINT` gives the Ctrl-C to
-the script itself. Everything else you type is a gdb command.
+Enter repeats the last command. After `cdv skip` it goes on as `cdv`. Ctrl-C stops a script that runs too long, and then
+`signal SIGINT` gives the Ctrl-C to the script itself. Everything else you type is a gdb command.
 
 When nothing catches an exception, SPyC stops at the line that raised it, with its variables. When C code crashes, it
 stops at the C line that crashed.

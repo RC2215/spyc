@@ -225,13 +225,20 @@ class Diver:
     :param process: The program.
     :param code_of_op: Gives the machine code ranges of an opcode's own C code in the eval loop.
     :ivar asked: The addresses of the C functions that the current instruction was asked to call.
+    :ivar outside: The place of a call of a C library that the last dive landed on, or 0.
+    :ivar ahead: A place in an instruction's own code, and the call that the instruction makes after it.
     """
 
     def __init__(self, process: Process, code_of_op) -> None:
         self.process = process
         self.code_of_op = code_of_op
-        self.outside = 0
         self.asked: set[int] = set()
+        self.forget()
+
+    def forget(self) -> None:
+        """Forget where the program was, before another run."""
+        self.outside = 0
+        self.ahead: tuple[int, CCall | None] = 0, None
 
     def _judge(self, address: int, name: str, file: str) -> int:
         """What to do with a call. The function that the script itself calls is never skipped."""

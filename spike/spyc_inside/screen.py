@@ -53,7 +53,7 @@ KEYS = {
     'python': 'pn next line · po step over calls · pf finish function · on bytecode (at CALL, cdv enters library and C functions)'
     ' · pb N break · pc continue',
     'bytecode': 'on next instruction · cdv into {dive} · cn its C line by line · pn next Python line',
-    'c': 'cn next C line · cdv into the next C function · cr back up to bytecode · on next instruction · pn next Python line',
+    'c': 'cn next C line · cdv into {dive} · cr back up to bytecode · on next instruction · pn next Python line',
 }
 
 
