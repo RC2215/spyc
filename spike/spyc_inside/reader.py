@@ -10,17 +10,20 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from itertools import islice
+from itertools import islice
 from pathlib import Path
 
 import gdb
 
-from .dive import INSIDE, in_cpython, judge, name_at
-from .process import EVAL, INTERNAL, MASK, OWNED_BY_INTERPRETER, Stop, code_of, per_run, read, u64, value
+from .dive import INSIDE, CCall, in_cpython, judge, name_at
+from .process import EVAL, INTERNAL, MASK, OWNED_BY_INTERPRETER, Stop, begun_in, code_of, per_run, read, u64, value
 from .screen import MOST_LOCALS
 
 MOST_ROWS = 40  # of the call stack
+MOST_FRAMES = 200  # searched for a call that is being prepared
 LOCAL = 200  # characters of a variable: the screen cuts them to its width
 IMMORTAL = 1 << 31
+INLINED = ('CALL_LEN', 'CALL_ISINSTANCE', 'CALL_LIST_APPEND')  # do the work without calling the function
 CO_OPTIMIZED = 1
 
 
@@ -40,7 +43,7 @@ class Callee:
     language: str
     where: str = ''
     doc: str = ''
-    dive: str = 'what it calls'  # where cdv goes from here
+    is_python_function: bool = False
 
 
 @dataclass
@@ -311,14 +314,39 @@ class Reader:
         address = self._callable(stop, name, argument)
         return self.describe(address) if address else None
 
-    def c_functions_called(self, stop: Stop, name: str, argument: int) -> set[int]:
-        """The address of the C function that a call instruction is about to run, and of the one it wraps, if any."""
-        address = self._callable(stop, name, argument)
+    def c_call(self, stop: Stop, name: str, argument: int) -> CCall | None:
+        """The C function that a call instruction runs."""
+        address = 0 if name in INLINED else self._callable(stop, name, argument)
         if not address or (table := self._method_table(address, self.object_text(address)[0])) is None:
-            return set()
+            return None
         entry = int(table['ml_meth'])
         symbol = self._implementation(entry)
-        return {entry, int(symbol.value().address)} if symbol else {entry}
+        return CCall(table['ml_name'].string(), entry, int(symbol.value().address) if symbol else entry)
+
+    def preparing(self) -> tuple[CCall, gdb.Frame, Stop] | None:
+        """
+        The innermost call whose arguments are being prepared, which means that its function has not begun. With the C
+        frame of its eval loop, and its instruction.
+
+        Preparing can run Python code, such as __fspath__(), and that can make calls of its own.
+        """
+        inner: list[gdb.Frame] = []
+        for c_frame, frame in islice(self._frames(value('(long)spyc_at.tstate->current_frame')), MOST_FRAMES):
+            if not frame:
+                inner.append(c_frame)
+                continue
+            if inner and inner[0].name() not in INTERNAL:
+                at = begun_in(frame)
+                is_call = at.stack_pointer and self.base_of(self.name_of(at.op)).startswith('CALL')
+                if is_call and (call := self.c_call(at, *self.operation(at))) and call.waits(inner):
+                    return call, c_frame, at
+            inner = []
+        return None
+
+    def operation(self, at: Stop) -> tuple[str, int]:
+        """The name of an instruction and its argument."""
+        index = self.index_of(at)
+        return self.name_of(at.op), next((a for i, _, a in self.instructions(at.frame) if i == index), 0)
 
     def _callable(self, stop: Stop, name: str, argument: int) -> int:
         """The object that a call instruction is about to call, or 0. For a bound method, the function in it."""
@@ -349,15 +377,13 @@ class Reader:
             else:
                 place = name_at(entry)[0]
             doc = table['ml_doc'].string() if int(table['ml_doc']) else ''
-            name = table['ml_name'].string()
-            return Callee(name, 'C', place, first_sentence(doc), f'the C code of {name}()')
+            return Callee(table['ml_name'].string(), 'C', place, first_sentence(doc))
         if kind == 'function':
             function = gdb.parse_and_eval(f'(PyFunctionObject *){address}')
             code = self.code(int(function['func_code']))
             doc = self.object_text(int(function['func_doc']), 300)[1].strip('\'"')
             place = f'{short_path(code.file)}:{code.first_line}'
-            doc = '' if doc == 'None' else first_sentence(doc)
-            return Callee(f'{code.name}()', 'Python', place, doc, f'{code.name}(), written in Python')
+            return Callee(f'{code.name}()', 'Python', place, '' if doc == 'None' else first_sentence(doc), True)
         if kind == 'type' or text.startswith('<type'):
             heap = value(f'((PyTypeObject *){address})->tp_flags') & (1 << 9)
             name = gdb.parse_and_eval(f'(PyTypeObject *){address}')['tp_name'].string()
@@ -386,24 +412,39 @@ class Reader:
         rows = []
         # RETURN_VALUE clears the frame before the instruction is over: from there on, its caller is the newest.
         frame = stop.frame if code_of(stop.frame) else value('(long)spyc_at.tstate->current_frame')
-        c_frame = gdb.newest_frame()
-        while c_frame is not None and frame and len(rows) < MOST_ROWS:
+        for c_frame, frame in self._frames(frame):
             name = c_frame.name()
-            if name == EVAL:
-                while frame and len(rows) < MOST_ROWS and self.owner(frame) != OWNED_BY_INTERPRETER:
-                    instr = stop.instr if frame == stop.frame else u64(frame + self._offset('instr_ptr'))
-                    rows.append(self.python_row(frame, instr))
-                    frame = u64(frame + self._offset('previous'))
-                frame = u64(frame + self._offset('previous')) if frame else 0
+            if frame:
+                instr = stop.instr if frame == stop.frame else u64(frame + self._offset('instr_ptr'))
+                rows.append(self.python_row(frame, instr))
             elif name and name not in INTERNAL and not hidden_in_stack(c_frame):
                 sal = c_frame.find_sal()
                 place = f'{short_path(sal.symtab.filename)}:{sal.line}' if sal.symtab else 'C library'
                 rows.append(('c', name, place))
-            c_frame = c_frame.older()
+            if len(rows) == MOST_ROWS:
+                break
         # What started the script is the same for every script.
         while rows and rows[-1][0] == 'c':
             rows.pop()
         return rows
+
+    def _frames(self, frame: int) -> Iterator[tuple[gdb.Frame, int]]:
+        """
+        The frames as they really call each other, newest first. A C function is (its frame, 0), and a Python function
+        is (the C frame of the eval loop that runs it, its frame).
+
+        :param frame: The newest Python frame.
+        """
+        c_frame = gdb.newest_frame()
+        while c_frame is not None and frame:
+            if c_frame.name() == EVAL:
+                while frame and self.owner(frame) != OWNED_BY_INTERPRETER:
+                    yield c_frame, frame
+                    frame = u64(frame + self._offset('previous'))
+                frame = u64(frame + self._offset('previous')) if frame else 0
+            else:
+                yield c_frame, 0
+            c_frame = c_frame.older()
 
     def owner(self, frame: int) -> int:
         return read(frame + self._offset('owner'), 1)[0]

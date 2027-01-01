@@ -11,10 +11,12 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
+from itertools import islice
 
 import gdb
 
-from .dive import OUTSIDE, Diver, in_cpython, inside_cpython, lines_of
+from .dive import OUTSIDE, CCall, Diver, in_cpython, inside_cpython, lines_of
 from .explain import explain_op
 from .process import (
     EVAL,
@@ -31,8 +33,9 @@ from .process import (
     code_of,
     forget_run,
     value,
+    with_callers,
 )
-from .reader import LOCAL, MOST_ROWS, Reader, clean_repr, hidden_in_stack, real_path, short_path
+from .reader import LOCAL, MOST_ROWS, Callee, Reader, clean_repr, hidden_in_stack, real_path, short_path
 from .screen import Painter, Source, View, plain
 
 TAIL = 1 << 16  # bytes of output that a screen reads
@@ -50,7 +53,10 @@ SPyC shows your script at three depths. Every command moves the program and draw
             pc   pycontinue  run to the next breakpoint, or to the end
   Bytecode  on   opstep      run to the next bytecode instruction
   C         cdv  cdive       go into the next C function that this instruction calls,
-                             or into a Python function of a library
+                             or into a Python function of a library.
+                             At a CALL: straight to the function, past what prepares its arguments.
+                             cdv all: stop in what prepares the arguments too.
+                             cdv skip: from there, go on to the function
             cn   cstep       run to the next C line, without going into calls
             cr   pyreturn    finish the C functions, back to the instruction's own C code
   Other     again            run the script again from the start
@@ -143,12 +149,7 @@ class Session:
     def _forget_left_functions(self, stop: Stop) -> None:
         """A library function that the user entered is followed only while it runs."""
         if self.process.extra:
-            running = set()
-            frame = stop.frame
-            while frame and len(running) < 200:
-                running.add(code_of(frame))
-                frame = value(f'(long)((_PyInterpreterFrame *){frame})->previous')
-            self.process.unfollow(running)
+            self.process.unfollow({code_of(frame) for frame in islice(with_callers(stop.frame), 200)})
 
     # Bytecode level
 
@@ -161,11 +162,7 @@ class Session:
     def _remember(self) -> None:
         """What ran last in each frame, to mark the values it pushed."""
         at = self.process.at
-        self.last_op[at.frame] = (self.reader.name_of(at.op), self._argument(at))
-
-    def _argument(self, at: Stop) -> int:
-        index = self.reader.index_of(at)
-        return next((a for i, _, a in self.reader.instructions(at.frame) if i == index), 0)
+        self.last_op[at.frame] = self.reader.operation(at)
 
     # C level
 
@@ -174,11 +171,13 @@ class Session:
             self._begin_instruction()
         self._next_line_worth_seeing()
 
-    def _begin_instruction(self) -> None:
+    def _begin_instruction(self) -> CCall | None:
         self._remember()
-        self.diver.asked = self.reader.c_functions_called(self.process.at, *self.last_op[self.process.at.frame])
+        call = self.reader.c_call(self.process.at, *self.last_op[self.process.at.frame])
+        self.diver.asked = call.addresses if call else set()
         self.process.arm()
         self.process.leave_hook()
+        return call
 
     def _next_line_worth_seeing(self) -> None:
         self.level = 'c'
@@ -206,11 +205,23 @@ class Session:
     def _entered(self, stop: Stop) -> str:
         return f'Entered {self.reader.frame_code(stop.frame).name}, which is written in Python'
 
-    def cdive(self) -> None:
+    def cdive(self, how: str = '') -> None:
+        """
+        :param how: "all" stops at the functions that prepare the arguments of a call too. "skip" leaves them.
+        """
         process = self.process
         name = self.reader.name_of(process.at.op)
+        if how == 'skip':
+            if found := self.reader.preparing():
+                self._reach(*found)
+                return
+            if not process.at_hook() or not self.reader.c_call(process.at, *self.reader.operation(process.at)):
+                raise gdb.GdbError('No arguments are being prepared here. cdv goes into the next C function')
         if process.at_hook():
-            self._begin_instruction()
+            call = self._begin_instruction()
+            if call and how != 'all':
+                self._reach(call, gdb.newest_frame(), process.at)
+                return
         elif self.diver.outside == gdb.newest_frame().pc():
             self.level = 'c'
             if call := self.diver.enter_kernel():
@@ -240,6 +251,22 @@ class Session:
                 f'{landing.name}() is not part of CPython: it is in a C library. '
                 'cdv shows if it asks Linux for something'
             )
+
+    def _reach(self, call: CCall, loop: gdb.Frame, at: Stop) -> None:
+        """Go to the function that does the work of a call, past the functions that prepare its arguments."""
+        if not self.diver.reach(call, loop, at.frame):
+            self.process.at = at
+            self.level = 'c'
+            return
+        stop = self.arrived('bytecode')
+        if stop.breakpoint:
+            return
+        if self.reader.base_of(self.reader.name_of(stop.op)) == 'PUSH_EXC_INFO':
+            self.message = (
+                f'{call.name}() did not begin: preparing its arguments raised an exception. cdv all shows where'
+            )
+        else:
+            self.message = f'{call.name}() ended without its own code. This is the next instruction'
 
     def pyreturn(self) -> None:
         frame = gdb.newest_frame()
@@ -314,7 +341,9 @@ class Session:
         name = self.process.signal
         self.process.take_from_c()
         self.level = 'c'
-        if name == 'SIGINT':
+        if not name:
+            self.message = 'Stopped at a breakpoint of gdb'
+        elif name == 'SIGINT':
             self.message = 'Stopped inside C code. pn goes on to the next Python line'
         else:
             self.message = f'The program crashed here with the signal {name}. pc lets it end'
@@ -390,6 +419,8 @@ class Session:
             self.drawn_stop = at
         view = View(self.level, **self.snapshot, output=self.printed(TAIL)[-8:], message=self.message)
         view.stack = self.raised or self.reader.call_stack(at)
+        if found := self.reader.preparing():
+            view.skip = f'the C code of {found[0].name}()'
         if self.level == 'c':
             self.add_c(view)
         return view
@@ -403,8 +434,7 @@ class Session:
         title = f'{code.name}()' if code.is_function else code.name
         ops = reader.ops_of_line(at)
         now = next((op for op in ops if op.index == index), None)
-        argument = self._argument(at)
-        name = reader.name_of(at.op)
+        name, argument = reader.operation(at)
         shown = [
             (op.index == index, op.name, op.argument, f'specialized from {op.family}' if op.family else '')
             for op in ops
@@ -423,9 +453,18 @@ class Session:
             'ops': shown,
             'explain': explain_op(name, now.family if now else None),
             'callee': callee,
-            'dive': found.dive if found else 'its C functions',
+            'dive': self.dive_hint(found, reader.c_call(at, name, argument)),
             'values': self.values(at, name, argument),
         }
+
+    @staticmethod
+    def dive_hint(found: Callee | None, call: CCall | None) -> str:
+        """Where cdv goes from an instruction."""
+        if call:
+            return f'the C code of {call.name}() · cdv all into what prepares its arguments too'
+        if not found:
+            return 'its C functions'
+        return f'{found.name}, written in Python' if found.is_python_function else 'what it calls'
 
     def values(self, at: Stop, name: str, argument: int) -> list[tuple[str, str, str, str, str]]:
         """Top first: mark, name, type, text, note."""
@@ -586,27 +625,33 @@ class Command(gdb.Command):
     :param name: What the user types.
     :param action: The session's method.
     :param session: The session.
+    :param argument: Whether it takes an argument and does not move the program.
+    :param words: The words that it can take.
     """
 
-    def __init__(self, name: str, action, session: Session, argument: bool = False) -> None:
+    def __init__(
+        self, name: str, action, session: Session, argument: bool = False, words: tuple[str, ...] = ()
+    ) -> None:
         super().__init__(name, gdb.COMMAND_RUNNING)
         self.name = name
         self.action = action
         self.session = session
         self.argument = argument
+        self.words = words
 
     def invoke(self, argument: str, from_tty: bool) -> None:
         session = self.session
         if self.argument:
             self.dont_repeat()
-        elif argument:
-            raise gdb.GdbError(f'{self.name} takes no arguments')
+        elif argument and argument not in self.words:
+            takes = ' or '.join(self.words)
+            raise gdb.GdbError(f'{self.name} takes ' + (f'only {takes}' if takes else 'no arguments'))
         if not session.process.running:
             raise gdb.GdbError('The script has ended. again runs it from the start, q quits')
         if self.argument:
             self.action(argument)
             return
-        move(session, self.action)
+        move(session, partial(self.action, argument) if argument else self.action)
 
 
 def move(session: Session, action) -> None:
@@ -665,12 +710,13 @@ def register(session: Session) -> None:
         ('pycontinue', 'pc'): session.pycontinue,
         ('opstep', 'on'): session.opstep,
         ('cstep', 'cn'): session.cstep,
-        ('cdive', 'cdv'): session.cdive,
         ('pyreturn', 'cr'): session.pyreturn,
     }
     for names, action in steps.items():
         for name in names:
             Command(name, action, session)
+    for name in ('cdive', 'cdv'):
+        Command(name, session.cdive, session, words=('all', 'skip'))
     for name in ('pybreak', 'pb'):
         Command(name, session.pybreak, session, argument=True)
     for name in ('pydelete', 'pd'):

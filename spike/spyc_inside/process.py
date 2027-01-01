@@ -79,6 +79,20 @@ def forget_run() -> None:
         cached.cache_clear()
 
 
+def with_callers(frame: int) -> Iterator[int]:
+    """A Python frame, and the frames that called it, newest first."""
+    while frame:
+        yield frame
+        frame = value(f'(long)((_PyInterpreterFrame *){frame})->previous')
+
+
+def begun_in(frame: int) -> Stop:
+    """The instruction that a frame has begun, away from the hook."""
+    here = gdb.parse_and_eval(f'(_PyInterpreterFrame *){frame}')
+    instr = int(here['instr_ptr'])
+    return Stop(frame, instr, int(here['stackpointer']), read(instr, 1)[0], 0, 0, False, 0)
+
+
 class Process:
     """
     The debugged CPython, running the user's script.
@@ -161,6 +175,14 @@ class Process:
 
     def go(self, mode: int) -> Stop:
         """Run until the hook stops in this mode."""
+        self.arm_from(mode)
+        self.resume()
+        if not self.at_hook():
+            raise Interrupted
+        return self.take()
+
+    def arm_from(self, mode: int) -> None:
+        """Choose what the hook stops at, for a mode that depends on where the program is now."""
         self.arm(mode)
         if mode in (NEXT, FINISH):
             code = code_of(self.at.frame)
@@ -168,10 +190,6 @@ class Process:
             gdb.execute(f'set var spyc_from = (_PyInterpreterFrame *){self.at.frame}')
             gdb.execute(f'set var spyc_from_op = {self.at.op}')
             gdb.execute(f'set var spyc_from_waits = {waits}')
-        self.resume()
-        if not self.at_hook():
-            raise Interrupted
-        return self.take()
 
     def resume(self, command: str = 'continue') -> None:
         """Let the program run until gdb stops it."""
@@ -248,14 +266,11 @@ class Process:
 
     def take_from_c(self) -> None:
         """Away from the hook, find the script's frame and instruction from the interpreter's own state."""
-        frame = value('(long)spyc_at.tstate->current_frame')
-        while frame:
-            here = gdb.parse_and_eval(f'(_PyInterpreterFrame *){frame}')
-            if int(here['owner']) != OWNED_BY_INTERPRETER and self.is_user_code(code_of(frame)):
-                instr = int(here['instr_ptr'])
-                self.at = Stop(frame, instr, int(here['stackpointer']), read(instr, 1)[0], 0, 0, False, 0)
+        for frame in with_callers(value('(long)spyc_at.tstate->current_frame')):
+            owner = value(f'((_PyInterpreterFrame *){frame})->owner')
+            if owner != OWNED_BY_INTERPRETER and self.is_user_code(code_of(frame)):
+                self.at = begun_in(frame)
                 return
-            frame = int(here['previous'])
 
     @staticmethod
     def is_user_code(code: int) -> bool:

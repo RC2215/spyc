@@ -90,6 +90,7 @@ class View:
     explain: str = ''
     callee: list[str] = field(default_factory=list)
     dive: str = ''  # where cdv goes
+    skip: str = ''  # where cdv skip goes
     c: Source | None = None
     c_locals: list[tuple[str, str]] = field(default_factory=list)
     values: list[tuple[str, str, str, str, str]] = field(default_factory=list)
@@ -235,7 +236,8 @@ class Painter:
         if view.message:
             out += [self.paint('message', self.cut(view.message))]
         if view.level in KEYS:
-            out += self.wrap(KEYS[view.level].format(dive=view.dive) + ' · Enter repeats · help · q quits')
+            skip = f' · cdv skip to {view.skip}' if view.skip else ''
+            out += self.wrap(KEYS[view.level].format(dive=view.dive) + skip + ' · Enter repeats · help · q quits')
         return out
 
     def bytecode(self, view: View, rows: int) -> list[str]:

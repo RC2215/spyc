@@ -64,7 +64,8 @@ The script is `examples/getcwd.py`, which calls `os.getcwd()`, a function that i
 | `pc` | The script runs to its end, and you see what it printed |
 
 `examples/exists.py` is the other case: `os.path.exists` is written in Python. `cdv` at its `CALL` enters it, and from
-there you can go on to the C of `os.stat`.
+there you can go on to the C of `os.stat`. `cdv` at that `CALL` goes straight to `os_stat_impl`. To see first how CPython
+turns the path into what Linux needs, type `cdv all`, and `cdv skip` when you have seen enough.
 
 ## Commands
 
@@ -77,7 +78,9 @@ there you can go on to the C of `os.stat`.
 | | `pd N`, `pd FILE:N` | Remove a breakpoint |
 | | `pc` | Run to the next breakpoint, or to the end |
 | Bytecode | `on` | Run to the next bytecode instruction |
-| C | `cdv` | Go into the next C function that this instruction calls, or into a Python function of a library |
+| C | `cdv` | Go into the next C function that this instruction calls, or into a Python function of a library. At a `CALL` it goes straight to the function that does the work |
+| | `cdv all` | The same, but stop in the functions that prepare the arguments of a `CALL` too |
+| | `cdv skip` | From a function that prepares the arguments, go on to the function that does the work |
 | | `cn` | Run to the next C line, without going into calls |
 | | `cr` | Finish the C functions, back to the instruction's own C code |
 | Other | `again`, `output`, `view`, `help`, `q` | Restart, everything the script printed, redraw, help, quit |

@@ -15,7 +15,7 @@ from functools import cache
 
 import gdb
 
-from .process import EVAL, INTERNAL, Interrupted, Process, per_run
+from .process import EVAL, FINISH, INTERNAL, Interrupted, Process, Stop, per_run, with_callers
 
 LAND, INSIDE, SKIP, OUTSIDE = range(4)
 
@@ -70,6 +70,38 @@ class Landing:
 
     kind: int
     name: str
+
+
+@dataclass(frozen=True)
+class CCall:
+    """
+    A call of a function that is written in C.
+
+    :param name: Its name in Python.
+    :param entry: The address of the C function that Python calls.
+    :param goal: The address of the function that does the work. Often the entry only prepares the arguments for it.
+    """
+
+    name: str
+    entry: int
+    goal: int
+
+    @property
+    def addresses(self) -> set[int]:
+        return {self.entry, self.goal}
+
+    def waits(self, inner: list[gdb.Frame]) -> bool:
+        """Whether the function has not begun, in the C functions between its eval loop and the newest."""
+        entered = next((frame for frame in reversed(inner) if start_of(frame) == self.entry), None)
+        if entered is None:
+            return True
+        calls = (address for address, operand in calls_in(self.entry) if static_target(operand) == self.goal)
+        return any(address >= entered.pc() for address in calls)
+
+
+def start_of(frame: gdb.Frame) -> int:
+    function = frame.function()
+    return int(function.value().address) if function else 0
 
 
 @per_run
@@ -271,6 +303,48 @@ class Diver:
         finally:
             for breakpoint, _ in points.values():
                 breakpoint.delete()
+
+    def reach(self, call: CCall, loop: gdb.Frame, frame: int) -> Stop | None:
+        """
+        Run to the function that does the work of a call, without a stop in what prepares its arguments.
+
+        :param loop: The C frame of the eval loop that makes the call.
+        :param frame: The Python frame that makes the call.
+        :return: None at the function, or the stop in the hook that came before it.
+        """
+        process = self.process
+        self.asked = call.addresses
+        process.arm()
+        goal = gdb.Breakpoint(f'*{call.goal}', internal=True)
+        try:
+            while True:
+                process.resume()
+                if process.at_hook():
+                    stop = process.take()
+                    if stop.breakpoint or stop.frame == frame or frame not in with_callers(stop.frame):
+                        return stop
+                    process.arm_from(FINISH)  # Python code that prepares an argument
+                elif gdb.newest_frame().pc() != call.goal:
+                    raise Interrupted
+                elif self._is_made_by(call, loop):
+                    self._past_prologue()
+                    return None
+        finally:
+            goal.delete()
+            if process.running:
+                process.arm()
+
+    @staticmethod
+    def _is_made_by(call: CCall, loop: gdb.Frame) -> bool:
+        """Whether the function that begins here is of this call, and not of one that prepares its arguments."""
+        starts = []
+        frame = gdb.newest_frame()
+        while frame is not None and frame != loop:
+            if frame.name() == EVAL:
+                return False
+            starts.append(start_of(frame))
+            frame = frame.older()
+        return frame is not None and starts.count(call.entry) == 1 and starts.count(call.goal) == 1
 
     def _enter(self, target: int) -> None:
         """From a call to the first machine instruction of its function, through a library's stub if there is one."""
